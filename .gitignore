@@ -1,5 +1,6 @@
 target/
 compiler/main
+compiler/main.cpp
 hamble/main
 stats
 tests/*.cpp
