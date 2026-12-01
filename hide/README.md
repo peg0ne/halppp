@@ -99,7 +99,7 @@ hide
 -   `p` -> paste line below
 -   `P` -> paste at cursor
 -   `;` -> remove multi cursors
--   `.` -> searches for function definitions and can jump to that file
+-   `.` -> go to where the word under the cursor is defined (fn, class, struct, enum, field, enum value or local variable); on `get =>` lines, opens that file. After `.`, `->` or `::` only members of that type are considered, inside a class its own members come first, and when there are several a list asks which
 -   `C` -> cuts from cursor to end and enters insert mode
 -   `c + d` -> cuts entire line and enters insert mode on line below
 -   `c + e` -> cuts from cursor until end of word and enters insert mode

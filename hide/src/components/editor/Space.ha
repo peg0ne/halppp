@@ -50,7 +50,7 @@ private fn run_space => Command
         select command from result.command
             match command
                 Command::LSPSearch =>
-                    select f from LSP::show_definition(find(false, false), "ha") do open(f.file_name, f.found_at_line)
+                    go_to_definition()
                 ;
                 Command::FileSearch =>
                     select fp from LGREP::Lgrep() do open(fp)

@@ -591,6 +591,18 @@ pub
             ;
         ;
     ;
+    // Jumps to where the word under the cursor is defined (asks which when there are several)
+    fn go_to_definition =>
+        select f from LSP::pick_definition(Completion::definitions(&_text, _path, _selector.y, _selector.x))
+            // Within the same file only the cursor moves: opening would re-read it and drop unsaved edits
+            if CodeParse::canonical(f.file_name) == CodeParse::canonical(_path)
+                move_to(f.found_at_line)
+                center_on_cursor()
+                return
+            ;
+            open(f.file_name, f.found_at_line)
+        ;
+    ;
     // Terminal cursor shape (2 block, 5 bar), written directly instead of through a shell
     fn set_cursor_shape int shape =>
         raw printf("\033[%d q", shape); fflush(stdout);

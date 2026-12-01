@@ -60,6 +60,26 @@ struct BufferScan
     BufferScan => do return
 ;
 
+// Where something is defined, for go-to-definition. line is 1-based, owner is the class it is in
+struct DefinitionSite
+    string name = ""
+    string file = ""
+    string canonical = ""
+    int line = 0
+    string detail = ""
+    char kind = ' '
+    string owner = ""
+    DefinitionSite => do return
+    DefinitionSite string name, string file, int line, string detail, char kind, string owner =>
+        this->name = name
+        this->file = file
+        this->line = line
+        this->detail = detail
+        this->kind = kind
+        this->owner = owner
+    ;
+;
+
 // What the background index knows about the project's files of one type
 struct ProjectIndex
     unordered_map<string, CompletionWord> words = {}
@@ -68,6 +88,8 @@ struct ProjectIndex
     unordered_map<string, string> returns = {}
     // canonical path of a file pulled in with `extend =>` -> the class it belongs to
     unordered_map<string, string> extended_by = {}
+    // name -> where it is defined (fns, classes, fields, enum values)
+    unordered_map<string, vector<DefinitionSite>> sites = {}
     ProjectIndex => do return
 ;
 
@@ -212,6 +234,45 @@ pub
         ;
     ;
 
+    // Every fn, class/struct/enum, field and enum value defined in `lines`, with its line and class
+    static fn collect_sites vector<string> *lines, string file, unordered_map<string, vector<DefinitionSite>> *out =>
+        let current = ClassInfo()
+        int class_indent = -1
+        int member_indent = -1
+        for i until lines->size()
+            let line = &lines->at(i)
+            let t = CodeParse::trim(*line)
+            if t.size() == 0 do continue
+            int ind = CodeParse::indent_of(*line)
+            if current.name.size() > 0 && ind <= class_indent && t == ";"
+                current = ClassInfo()
+                continue
+            ;
+            if CodeParse::is_class_header(*line)
+                let c = ClassInfo()
+                if CodeParse::parse_class_header(*line, &c)
+                    (*out)[c.name].push_back(DefinitionSite(c.name, file, i + 1, line_definition(*line).detail, c.kind, ""))
+                    current = c
+                    class_indent = ind
+                    member_indent = -1
+                    continue
+                ;
+            ;
+            if t =|= "pub" : "private" : "protected" do continue
+            let found = line_definition(*line)
+            if found.word.size() > 0
+                (*out)[found.word].push_back(DefinitionSite(found.word, file, i + 1, found.detail, 'f', current.name))
+                continue
+            ;
+            if current.name.size() == 0 || ind <= class_indent do continue
+            if member_indent < 0 do member_indent = ind
+            if ind != member_indent do continue
+            vector<MemberInfo> members = {}
+            CodeParse::parse_member(*line, &current, 'u', &members)
+            foreach m in members do (*out)[m.name].push_back(DefinitionSite(m.name, file, i + 1, m.detail, m.kind, current.name))
+        ;
+    ;
+
     // Runs on a background thread: only touches its own locals
     static fn build_index string ext => ProjectIndex
         let result = ProjectIndex()
@@ -227,6 +288,7 @@ pub
             if file_count >= max_index_files() do break
             file_count++
             let lines = readlines(f)
+            if ext == "ha" do collect_sites(&lines, f, &result.sites)
             unordered_map<string, int> counts = {}
             for i until lines.size()
                 let line = &lines.at(i)
@@ -247,6 +309,9 @@ pub
             ;
             raw for (auto &kv : counts) { auto &entry = result.words[kv.first]; entry.word = kv.first; entry.count += kv.second; }
         ;
+        // Canonical paths, and fns in `extend =>` files belong to the class that pulls them in
+        unordered_map<string, string> canonical_paths = {}
+        raw for (auto &kv : result.sites) for (auto &site : kv.second) { auto known = canonical_paths.find(site.file); if (known == canonical_paths.end()) known = canonical_paths.emplace(site.file, CodeParse::canonical(site.file)).first; site.canonical = known->second; if (site.owner.empty()) { auto owner = result.extended_by.find(site.canonical); if (owner != result.extended_by.end()) site.owner = owner->second; } }
         return result
     ;
 
@@ -966,6 +1031,100 @@ pub
         sort(result.begin(), result.end(), &completion_match_comparer)
         if result.size() > max_matches() do result.resize(max_matches())
         return result
+    ;
+
+    static fn set_context List<string> *text, string path, int cy =>
+        let is_halppp = CodeParse::extension(path) == "ha"
+        ctx_lines = text->as_vec_ptr()
+        ctx_scan = scan_buffer(text, is_halppp)
+        ctx_path = path
+        ctx_y = cy
+        resolve_depth = 0
+        class_memo.clear()
+        class_misses.clear()
+        ctx_class = is_halppp ? enclosing_class(cy) : ""
+    ;
+    static fn site_owned_by DefinitionSite site, string owner => bool
+        return site.owner.size() > 0 && (site.owner == owner || derives(owner, site.owner, 0))
+    ;
+    // Where the word at line `cy`, column `cx` is defined, best guess first:
+    // a local variable's declaration, a member of the receiver's type (after `.`, `->`, `::`),
+    // members of the current class, then everything else with that name.
+    // Open buffers are read as they are now, the rest of the project from the index
+    static fn definitions List<string> *text, string path, int cy, int cx => vector<DefinitionSite>
+        vector<DefinitionSite> result = {}
+        refresh(path)
+        if cy >= text->size() || CodeParse::extension(path) != "ha" doremi result
+        set_context(text, path, cy)
+        let line = text->at(cy)
+        int start = min((int)line.size(), cx)
+        while start > 0 && is_word_char(line[start - 1]) do start--
+        int end = start
+        while end < line.size() && is_word_char(line[end]) do end++
+        let word = line.substr(start, end - start)
+        if !CodeParse::is_identifier(word) doremi result
+
+        let op = member_operator(line, start)
+        if op.size() == 0
+            int fn_start = function_start(cy)
+            for k until cy - max(fn_start, 0)
+                int y = cy - 1 - k
+                if fn_start >= 0 && y < fn_start do break
+                if declared_on_line(ctx_lines->at(y), word).first
+                    result.push_back(DefinitionSite(word, path, y + 1, "local", 'v', ""))
+                    return result
+                ;
+            ;
+        ;
+
+        vector<DefinitionSite> found = {}
+        unordered_set<string> open_files = {}
+        // The current text first (it may not be registered), then the other open buffers
+        vector<CompletionBuffer> sources = {CompletionBuffer(text, &path)}
+        foreach b in buffers do sources.push_back(b)
+        foreach b in sources
+            if CodeParse::extension(*b.path) != "ha" do continue
+            let canonical = CodeParse::canonical(*b.path)
+            if open_files.count(canonical) > 0 do continue
+            open_files.insert(canonical)
+            unordered_map<string, vector<DefinitionSite>> sites = {}
+            collect_sites(b.text->as_vec_ptr(), *b.path, &sites)
+            let by_name = sites.find(word)
+            if by_name == sites.end() do continue
+            foreach site in by_name->second
+                site.canonical = canonical
+                if site.owner.size() == 0
+                    let owner = project.extended_by.find(canonical)
+                    if owner != project.extended_by.end() do site.owner = owner->second
+                ;
+                found.push_back(site)
+            ;
+        ;
+        if project_ext == "ha"
+            let by_name = project.sites.find(word)
+            if by_name != project.sites.end()
+                foreach site in by_name->second
+                    if open_files.count(site.canonical) == 0 do found.push_back(site)
+                ;
+            ;
+        ;
+
+        let owner = ""
+        if op == "::" do owner = CodeParse::type_name(chain_before(line, start - 2))
+        elif op.size() > 0 do owner = CodeParse::type_name(chain_type(chain_before(line, start - op.size())))
+        if owner.size() > 0
+            foreach site in found
+                if site_owned_by(site, owner) do result.push_back(site)
+            ;
+            if result.size() > 0 doremi result
+        ;
+        if ctx_class.size() > 0
+            foreach site in found
+                if site_owned_by(site, ctx_class) do result.push_back(site)
+            ;
+            if result.size() > 0 doremi result
+        ;
+        return found
     ;
 
     // Suggestions at line `cy`, column `cx` of `text` (the editor showing `path`)

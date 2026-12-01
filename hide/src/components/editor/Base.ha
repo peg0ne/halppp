@@ -21,9 +21,7 @@ private fn run_base int key => Command
             open(f.file_name, 0)
             break
         ;
-        select f from LSP::show_definition(find(false, false), "ha")
-            open(f.file_name, f.found_at_line)
-        ;
+        go_to_definition()
         break
     case 'f'
         find()

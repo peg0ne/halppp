@@ -95,6 +95,23 @@ pub
         ;
         check(ok, $"'{typed}' members", r)
     ;
+    // Puts `line_text` on line y, asks where the word at column x is defined
+    static fn expect_definition int y, string line_text, int x, string name, int line, string owner =>
+        text = List<string>(sample())
+        let indent = ""
+        for i until CodeParse::indent_of(text.at(y)) do indent += " "
+        text.set(y, $"{indent}{line_text}")
+        let sites = Completion::definitions(&text, "sample.ha", y, indent.size() + x)
+        let ok = sites.size() > 0 && sites[0].name == name && sites[0].line == line && sites[0].owner == owner
+        let shown = ""
+        foreach site in sites do shown += $" {site.owner}.{site.name}@{site.file}:{site.line}"
+        if ok
+            println($"PASS definition of {name}")
+            return
+        ;
+        failures++
+        println($"FAIL definition of {name} ->{shown}")
+    ;
     static fn expect_first int y, string typed, string first, char kind =>
         let r = run(y, typed)
         let ok = r.matches.size() > 0 && r.matches[0].word == first && r.matches[0].kind == kind
@@ -151,6 +168,14 @@ fn main =>
     CompletionTest::check(CompletionTest::has(CompletionTest::words(seen), vanishing), "word from an edited line", seen)
     let gone = CompletionTest::run(in_main, "zq_v")
     CompletionTest::check(!CompletionTest::has(CompletionTest::words(gone), vanishing), "word from a reverted line is gone", gone)
+
+    // Go-to-definition
+    CompletionTest::expect_definition(31, "let total = sq.area(2)", 17, "area", 11, "Shape")
+    CompletionTest::expect_definition(31, "let total = sq.area(2)", 13, "sq", 28, "")
+    CompletionTest::expect_definition(in_area, "_name", 2, "_name", 3, "Shape")
+    CompletionTest::expect_definition(in_main, "make_square()", 3, "make_square", 26, "")
+    CompletionTest::expect_definition(in_main, "Colour::Red", 9, "Red", 23, "Colour")
+    CompletionTest::expect_definition(in_main, "Square()", 2, "Square", 18, "")
 
     println(CompletionTest::failures == 0 ? "all passed" : $"{CompletionTest::failures} failed")
     exit(CompletionTest::failures == 0 ? 0 : 1)
