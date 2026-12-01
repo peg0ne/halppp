@@ -199,3 +199,24 @@ To start `hide` in spiral layout, add it to `~/.config/hide/settings.json`:
 Currently customization is limited unless you change sourcecode. However you are able to create custom syntax and rules and suggestions to any language easily.
 
 `$HOME/.config/hide` contains the language configurations and are named as `<LanguageFileName>.json` (EX: Rust would be `rs.json`). Some languages are already implemented so look in that folder if you wanna create or improve on any language.
+
+### Multi-line regions
+
+Block comments, multi-line strings and other text that can run over several lines go in a `regions` list:
+
+```json
+"regions": [
+    { "start": "//", "end": "" },
+    { "start": "/*", "end": "*/", "multiline": true, "color": 0, "dim": true },
+    { "start": "\"", "end": "\"", "escape": true }
+]
+```
+
+-   `start` / `end` -> plain text (not regex) that opens and closes the region; an empty `end` closes it at the end of the line
+-   `multiline` -> the region carries on to the next lines until `end` is found
+-   `escape` -> a backslash escapes the next character (so `\"` doesn't end a string)
+-   `color`, `bold`, `dim` -> how it looks. Regions without a `color` are only skipped: list strings and line comments
+    that way so a `/*` inside them doesn't open a comment, while their regex rules keep colouring them
+-   earlier entries win when two start at the same place (put `"""` before `"`)
+
+The C/C++, C#, Go, Rust, Python, Nim, TOML and Markdown (code fences) configs come with regions.

@@ -205,6 +205,7 @@ pub
         _content->draw()
         select highlighter from _highlighter
             highlighter->highlight(_content)
+            highlighter->highlight_regions(_content, _text.as_vec_ptr(), internal_offset)
             highlighter->highlight(_status_line, true, -2)
             if _check_errors do highlighter->error_check(_content, _path, _text, internal_offset)
         ;
