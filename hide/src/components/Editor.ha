@@ -31,7 +31,14 @@ class Editor => IContent
     IContainer *_status_line
     CommandPallete *_command_pallete
     Mode _current_mode = Mode::Normal
+    // Guards against reopening the list while a suggestion is being inserted
     bool _in_suggestions = false
+    // The suggestion list: open while typing a word, the editor keeps handling keys
+    bool _popup_open = false
+    bool _popup_touched = false
+    int _popup_selected = 0
+    int _popup_scroll = 0
+    CompletionResult _popup = CompletionResult()
     vector<UndoStep> _undo_history = {}
     vector<UndoStep> _redo_history = {}
     // The text as of the last recorded edit, to diff the next one against
@@ -203,6 +210,7 @@ pub
         ;
 
         mark_selections(is_current, internal_offset)
+        if is_current && _popup_open && _current_mode == Mode::Insert do draw_suggestions()
     ;
     fn mark_selections bool is_current, Vector internal_offset =>
         if !is_current do return
@@ -458,138 +466,142 @@ pub
         pos->y++
         pos->x = 0
     ;
+    // Opens or refreshes the suggestion list after typing a word character, `.`, `->` or `::`
     fn get_suggestions string text, Vector *pos, bool suggestions = true =>
         if _in_suggestions || !suggestions || pos != &_selector || text.size() != 1 do return
         let ch = text[0]
         let line = _selector.y < _text.size() ? _text.at(_selector.y) : ""
         let before = _selector.x >= 2 && _selector.x <= line.size() ? line[_selector.x - 2] : ' '
-        // Words, and members after `.`, `->` and `::`
         let is_member = ch == '.' || (ch == '>' && before == '-') || (ch == ':' && before == ':')
         if !Completion::is_word_char(ch) && !is_member do return
-        _in_suggestions = true
-        show_suggestions()
-        _in_suggestions = false
+        _popup_touched = true
+        refresh_suggestions()
+    ;
+    fn refresh_suggestions =>
+        vector<string> keywords = {}
+        select highlighter from _highlighter do keywords = highlighter->wordlist()
+        _popup = Completion::complete(&_text, _path, _selector.y, _selector.x, keywords)
+        _popup_open = _popup.matches.size() > 0
+        _popup_selected = 0
+        _popup_scroll = 0
+    ;
+    fn close_suggestions =>
+        _popup_open = false
+        _popup = CompletionResult()
     ;
     fn accept_suggestion string prefix, string word =>
-        if String(word).starts_with(prefix)
-            text_editing(TextEdit::Insert, word.substr(prefix.size()))
-            return
+        _in_suggestions = true
+        if String(word).starts_with(prefix) do text_editing(TextEdit::Insert, word.substr(prefix.size()))
+        else
+            for i until prefix.size() do text_editing(TextEdit::RemoveChar)
+            text_editing(TextEdit::Insert, word)
         ;
-        for i until prefix.size() do text_editing(TextEdit::RemoveChar)
-        text_editing(TextEdit::Insert, word)
+        _in_suggestions = false
     ;
-    // Popup that follows typing: word characters and backspace refine it, Tab/Enter accept,
-    // Up/Down (Ctrl-P/Ctrl-N) and PgUp/PgDn select, Shift-Tab closes,
-    // anything else closes it and is handled as usual (Esc leaves insert mode)
-    fn show_suggestions =>
-        let selected = 0
-        let scroll = 0
-        loop
-            vector<string> keywords = {}
-            select highlighter from _highlighter do keywords = highlighter->wordlist()
-            let completion = Completion::complete(&_text, _path, _selector.y, _selector.x, keywords)
-            let prefix = completion.prefix
-            let found = completion.matches
-            int total = found.size()
-            if total == 0 do return
-            if selected >= total do selected = total - 1
-
-            draw(6)
-            let offset = _content->Offset()
-            let size = _content->Size()
-            let internal_offset = get_internal_offset()
-            int cy = _selector.y - internal_offset.y
-            int cx = _selector.x - internal_offset.x - prefix.size()
-
-            // Below the line when there's room, otherwise above
-            int space_below = size.y - 1 - cy - 2
-            int space_above = cy - 2
-            let below = space_below >= min(total, 8) || space_below >= space_above
-            int visible = max(min(total, below ? space_below : space_above), 1)
-            if selected < scroll do scroll = selected
-            if selected >= scroll + visible do scroll = selected - visible + 1
-            if scroll > total - visible do scroll = max(total - visible, 0)
-            int top = below ? offset.y + cy + 1 : offset.y + cy - visible - 2
-
-            int word_width = 0
-            int detail_width = 0
-            for r until visible
-                if scroll + r >= total do break
-                word_width = max(word_width, (int)found[scroll + r].word.size())
-                detail_width = max(detail_width, (int)found[scroll + r].detail.size())
-            ;
-            let count_label = $" {selected + 1}/{total} "
-            int inner = 2 + word_width + (detail_width > 0 ? 2 + detail_width : 0)
-            inner = max(inner, (int)count_label.size() + 2)
-            inner = min(inner, size.x - 2)
-            int left = offset.x + cx - 3
-            if left + inner + 1 >= offset.x + size.x do left = offset.x + size.x - inner - 2
-            left = max(left, offset.x)
-
-            let top_border = ""
-            let bottom_border = ""
-            for i until inner do top_border += "─"
-            for i until inner - (int)count_label.size() - 1 do bottom_border += "─"
-            Ncurses::add_col(top, left, $"┌{top_border}┐", 1)
-            Ncurses::add_col(top + visible + 1, left, $"└{bottom_border}{count_label}─┘", 1)
-            for r until visible
-                int index = scroll + r
-                int y = top + 1 + r
-                Ncurses::add_col(y, left, "│", 1)
-                Ncurses::add_col(y, left + inner + 1, "│", 1)
-                let line = ""
-                if index < total
-                    let m = found[index]
-                    line = string(1, m.kind) + " " + m.word
-                    line += string(word_width - m.word.size(), ' ')
-                    if m.detail.size() > 0 do line += $"  {m.detail}"
-                ;
-                if line.size() > inner do line = line.substr(0, inner)
-                line += string(inner - line.size(), ' ')
-                let is_selected = index == selected
-                Ncurses::add_col(y, left + 1, line, is_selected ? 4 : 0)
-                if is_selected || index >= total do continue
-                Ncurses::mark_until(y, left + 1, 9, 1)
-                int detail_x = 2 + word_width + 2
-                if detail_x < inner do Ncurses::mark_until(y, left + 1 + detail_x, 7, inner - detail_x)
-            ;
-            Ncurses::move_curs(offset + _selector - internal_offset)
-
-            let key = Ncurses::key()
-            switch key
-            case KEY_BTAB do return
-            case '\t'
-            case '\n'
-                accept_suggestion(prefix, found[selected].word)
-                return
-            case KEY_UP
-            case 16
-                selected = selected == 0 ? total - 1 : selected - 1
-                break
-            case KEY_DOWN
-            case 14
-                selected = selected + 1 >= total ? 0 : selected + 1
-                break
-            case KEY_PPAGE dobr selected = max(selected - visible, 0)
-            case KEY_NPAGE dobr selected = min(selected + visible, total - 1)
-            case '\b'
-            case 127
-            case KEY_BACKSPACE
-                text_editing(TextEdit::RemoveChar)
-                selected = 0
-                scroll = 0
-                break
-            default
-                if Completion::is_word_char(key) || (completion.is_member && key == ':' && prefix.size() == 0)
-                    text_editing(TextEdit::Insert, string(1, key))
-                    selected = 0
-                    scroll = 0
-                    break
-                ;
-                ungetch(key)
-                return
-            ;
+    fn accept_selected =>
+        let word = _popup.matches[min(_popup_selected, (int)_popup.matches.size() - 1)].word
+        let prefix = _popup.prefix
+        close_suggestions()
+        accept_suggestion(prefix, word)
+    ;
+    // Keys the open suggestion list uses: Tab/Enter accept, Up/Down (Ctrl-P/Ctrl-N) and PgUp/PgDn select,
+    // Shift-Tab closes. Everything else goes to the editor as usual
+    fn suggestion_key int key => bool
+        int total = _popup.matches.size()
+        if total == 0 doremi false
+        int page = max(_content->Size().y / 2, 1)
+        switch key
+        case KEY_BTAB
+            close_suggestions()
+            return true
+        case '\t'
+        case '\n'
+            accept_selected()
+            return true
+        case KEY_UP
+        case 16
+            _popup_selected = _popup_selected == 0 ? total - 1 : _popup_selected - 1
+            return true
+        case KEY_DOWN
+        case 14
+            _popup_selected = _popup_selected + 1 >= total ? 0 : _popup_selected + 1
+            return true
+        case KEY_PPAGE
+            _popup_selected = max(_popup_selected - page, 0)
+            return true
+        case KEY_NPAGE
+            _popup_selected = min(_popup_selected + page, total - 1)
+            return true
         ;
+        return false
+    ;
+    // Drawn over the editor while it is open (part of draw, so it is always up to date)
+    fn draw_suggestions =>
+        let prefix = _popup.prefix
+        let found = _popup.matches
+        int total = found.size()
+        if total == 0 do return
+        let offset = _content->Offset()
+        let size = _content->Size()
+        let internal_offset = get_internal_offset()
+        int cy = _selector.y - internal_offset.y
+        int cx = _selector.x - internal_offset.x - prefix.size()
+        int selected = min(_popup_selected, total - 1)
+
+        // Below the line when there's room, otherwise above
+        int space_below = size.y - 1 - cy - 2
+        int space_above = cy - 2
+        let below = space_below >= min(total, 8) || space_below >= space_above
+        int visible = max(min(total, below ? space_below : space_above), 1)
+        if selected < _popup_scroll do _popup_scroll = selected
+        if selected >= _popup_scroll + visible do _popup_scroll = selected - visible + 1
+        if _popup_scroll > total - visible do _popup_scroll = max(total - visible, 0)
+        int scroll = _popup_scroll
+        int top = below ? offset.y + cy + 1 : offset.y + cy - visible - 2
+
+        int word_width = 0
+        int detail_width = 0
+        for r until visible
+            if scroll + r >= total do break
+            word_width = max(word_width, (int)found[scroll + r].word.size())
+            detail_width = max(detail_width, (int)found[scroll + r].detail.size())
+        ;
+        let count_label = $" {selected + 1}/{total} "
+        int inner = 2 + word_width + (detail_width > 0 ? 2 + detail_width : 0)
+        inner = max(inner, (int)count_label.size() + 2)
+        inner = min(inner, size.x - 2)
+        int left = offset.x + cx - 3
+        if left + inner + 1 >= offset.x + size.x do left = offset.x + size.x - inner - 2
+        left = max(left, offset.x)
+
+        let top_border = ""
+        let bottom_border = ""
+        for i until inner do top_border += "─"
+        for i until inner - (int)count_label.size() - 1 do bottom_border += "─"
+        Ncurses::add_col(top, left, $"┌{top_border}┐", 1)
+        Ncurses::add_col(top + visible + 1, left, $"└{bottom_border}{count_label}─┘", 1)
+        for r until visible
+            int index = scroll + r
+            int y = top + 1 + r
+            Ncurses::add_col(y, left, "│", 1)
+            Ncurses::add_col(y, left + inner + 1, "│", 1)
+            let line = ""
+            if index < total
+                let m = found[index]
+                line = string(1, m.kind) + " " + m.word
+                line += string(word_width - m.word.size(), ' ')
+                if m.detail.size() > 0 do line += $"  {m.detail}"
+            ;
+            if line.size() > inner do line = line.substr(0, inner)
+            line += string(inner - line.size(), ' ')
+            let is_selected = index == selected
+            Ncurses::add_col(y, left + 1, line, is_selected ? 4 : 0)
+            if is_selected || index >= total do continue
+            Ncurses::mark_until(y, left + 1, 9, 1)
+            int detail_x = 2 + word_width + 2
+            if detail_x < inner do Ncurses::mark_until(y, left + 1 + detail_x, 7, inner - detail_x)
+        ;
+        Ncurses::move_curs(offset + _selector - internal_offset)
     ;
     // Jumps to where the word under the cursor is defined (asks which when there are several)
     fn go_to_definition =>
@@ -675,6 +687,9 @@ pub
             let cmd = Command::Nop
             let key = Ncurses::key()
             if key == KEY_F(1) doremi Command::Terminal
+            let popup_was_open = _popup_open && _current_mode == Mode::Insert
+            _popup_touched = false
+            if popup_was_open && suggestion_key(key) do continue
             if !run_all(key)
                 switch _current_mode
                 case Mode::Normal dobr cmd = run_nor(key)
@@ -682,6 +697,11 @@ pub
                 case Mode::Visual dobr cmd = run_vis(key)
                 default do break
                 ;
+            ;
+            // The list follows typing and backspace, any other key closes it
+            if popup_was_open && !_popup_touched
+                if _current_mode == Mode::Insert && (key == 127 || key == '\b' || key == KEY_BACKSPACE) do refresh_suggestions()
+                else do close_suggestions()
             ;
             if cmd != Command::Nop doremi cmd
         ;
