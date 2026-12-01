@@ -1,5 +1,5 @@
 get => textediting/[Edits, Sorting]
-get => Lgrep, CommandPallete, LSP
+get => Lgrep, CommandPallete, LSP, Completion
 
 class Editor => IContent
     string _path = ""
@@ -21,6 +21,7 @@ class Editor => IContent
     IContainer *_status_line
     CommandPallete *_command_pallete
     Mode _current_mode = Mode::Normal
+    bool _in_suggestions = false
     Editor string path, vector<string> *shared_buffer, IContainer *status_line, CommandPallete *command_pallete =>
         _origin = new VerticalLayout(Fill::FlexCustom)
         _highlighter = Some(new Highlighter(path))
@@ -36,6 +37,7 @@ class Editor => IContent
         _origin->add(_header)
         _origin->add(_base)
         _shared_buffer = shared_buffer
+        Completion::add_buffer(&_text, &_path)
         open(path)
     ;
     fn json_path => string doremi $"{_path}.json"
@@ -69,6 +71,7 @@ pub
         ;
         _text = readlines(_path)
         _content->SetContent(_text)
+        Completion::refresh(_path)
         move_to(found_at_line)
         center_on_cursor()
         if !is_navigate && _path != ""
@@ -89,6 +92,7 @@ pub
     ;
     fn close => Editor*
         set_active(false)
+        Completion::remove_buffer(&_text)
         remove(json_path())
         delete(_header)
         delete(_lines)
@@ -418,100 +422,149 @@ pub
         pos->y++
         pos->x = 0
     ;
+    // The identifier right before the cursor
+    fn current_prefix => string
+        if _selector.y >= _text.size() doremi ""
+        let line = _text.at(_selector.y)
+        int end = min((int)line.size(), _selector.x)
+        int start = end
+        while start > 0 && Completion::is_word_char(line[start - 1]) do start--
+        if start == end || isdigit(line[start]) doremi ""
+        return line.substr(start, end - start)
+    ;
+    // The whole identifier the cursor is in or right after
+    fn current_word => string
+        let prefix = current_prefix()
+        let line = _text.at(_selector.y)
+        int end = _selector.x
+        while end < line.size() && Completion::is_word_char(line[end]) do end++
+        return prefix + line.substr(_selector.x, end - _selector.x)
+    ;
     fn get_suggestions string text, Vector *pos, bool suggestions = true =>
-        if !suggestions || text == " " || pos != &_selector || text.size() > 1 do return
-        let suggestion = find(false, false)
-        if suggestion.size() == 0 do return
-        foreach ch in suggestion
-            if !isalpha(ch) && ch != '_' do return
+        if _in_suggestions || !suggestions || pos != &_selector || text.size() != 1 do return
+        if !Completion::is_word_char(text[0]) do return
+        _in_suggestions = true
+        show_suggestions()
+        _in_suggestions = false
+    ;
+    fn accept_suggestion string prefix, string word =>
+        if String(word).starts_with(prefix)
+            text_editing(TextEdit::Insert, word.substr(prefix.size()))
+            return
         ;
-        let reg = regex($"(^|\\W)({suggestion}[\\w_]*)")
-        let offset = _content->Offset()
-        let internal_offset = get_internal_offset()
-        let y = _selector.y - internal_offset.y
-        let x = offset.x + _selector.x - internal_offset.x
-        let width = 0
-        vector<string> unique_matches = {}
-        select highlighter from _highlighter
-            let wordlist = highlighter->wordlist()
-            foreach word in wordlist
-                let stringified = String(word)
-                if !stringified.starts_with(suggestion) do continue
-                if word == suggestion do continue
-                unique_matches.push_back(stringified.to_string())
-                if stringified.len() > width do width = stringified.len()
-            ;
-        ;
-        foreach line in _text
-            let matches = re(line, reg, 2)
-            foreach m in matches
-                if m.reg_match == suggestion do continue
-                let found_already = false
-                foreach um in unique_matches
-                    if um == m.reg_match do found_already = true
-                ;
-                if found_already do continue
-                unique_matches.push_back(m.reg_match)
-                if m.reg_match.size() > width do width = m.reg_match.size()
-            ;
-        ;
-        if unique_matches.size() == 0 do return
-        draw()
+        for i until prefix.size() do text_editing(TextEdit::RemoveChar)
+        text_editing(TextEdit::Insert, word)
+    ;
+    // Popup that follows typing: word characters and backspace refine it, Tab/Enter accept,
+    // Up/Down (Ctrl-P/Ctrl-N) and PgUp/PgDn select, Shift-Tab closes,
+    // anything else closes it and is handled as usual (Esc leaves insert mode)
+    fn show_suggestions =>
         let selected = 0
-        let reverse = false
-        let space_below = _content->Size().y - 1 - y
-        if space_below <= y
-            space_below = y - 1
-            reverse = true
-        ;
-        let max_size = min(unique_matches.size(), space_below)
-        if x + width >= _content->Size().x + offset.x
-            width = _content->Size().x + offset.x - x - 1
-        ;
+        let scroll = 0
         loop
-            let matching_index = 0
-            let positioned_y = reverse ? y - max_size : y
-            foreach um in unique_matches
-                if matching_index + 1 + positioned_y >= _content->Size().y do break
-                let y = offset.y + positioned_y + matching_index - reverse + 1
-                Ncurses::add_col(y, x - 1, "│", 1)
-                Ncurses::add_col(y, x + width, "│", 1)
-                Ncurses::col(selected == matching_index ? 4 : 0)
-                Ncurses::add_until(
-                    y, x, um,
-                    _content->Size().x + offset.x - 1,
-                    false)
-                for i until width - um.size()
-                    if x + um.size() + i >= _content->Size().x + offset.x do break
-                    Ncurses::add(y, x + um.size() + i, " ")
+            let prefix = current_prefix()
+            if prefix.size() == 0 do return
+            vector<string> keywords = {}
+            select highlighter from _highlighter do keywords = highlighter->wordlist()
+            let found = Completion::matches(prefix, current_word(), _path, &_text, keywords)
+            int total = found.size()
+            if total == 0 do return
+            if selected >= total do selected = total - 1
+
+            draw(6)
+            let offset = _content->Offset()
+            let size = _content->Size()
+            let internal_offset = get_internal_offset()
+            int cy = _selector.y - internal_offset.y
+            int cx = _selector.x - internal_offset.x - prefix.size()
+
+            // Below the line when there's room, otherwise above
+            int space_below = size.y - 1 - cy - 2
+            int space_above = cy - 2
+            let below = space_below >= min(total, 8) || space_below >= space_above
+            int visible = max(min(total, below ? space_below : space_above), 1)
+            if selected < scroll do scroll = selected
+            if selected >= scroll + visible do scroll = selected - visible + 1
+            if scroll > total - visible do scroll = max(total - visible, 0)
+            int top = below ? offset.y + cy + 1 : offset.y + cy - visible - 2
+
+            int word_width = 0
+            int detail_width = 0
+            for r until visible
+                if scroll + r >= total do break
+                word_width = max(word_width, (int)found[scroll + r].word.size())
+                detail_width = max(detail_width, (int)found[scroll + r].detail.size())
+            ;
+            let count_label = $" {selected + 1}/{total} "
+            int inner = 2 + word_width + (detail_width > 0 ? 2 + detail_width : 0)
+            inner = max(inner, (int)count_label.size() + 2)
+            inner = min(inner, size.x - 2)
+            int left = offset.x + cx - 3
+            if left + inner + 1 >= offset.x + size.x do left = offset.x + size.x - inner - 2
+            left = max(left, offset.x)
+
+            let top_border = ""
+            let bottom_border = ""
+            for i until inner do top_border += "─"
+            for i until inner - (int)count_label.size() - 1 do bottom_border += "─"
+            Ncurses::add_col(top, left, $"┌{top_border}┐", 1)
+            Ncurses::add_col(top + visible + 1, left, $"└{bottom_border}{count_label}─┘", 1)
+            for r until visible
+                int index = scroll + r
+                int y = top + 1 + r
+                Ncurses::add_col(y, left, "│", 1)
+                Ncurses::add_col(y, left + inner + 1, "│", 1)
+                let line = ""
+                if index < total
+                    let m = found[index]
+                    line = string(1, m.kind) + " " + m.word
+                    line += string(word_width - m.word.size(), ' ')
+                    if m.detail.size() > 0 do line += $"  {m.detail}"
                 ;
-                Ncurses::col(selected == matching_index ? 4 : 0, false)
-                matching_index++
+                if line.size() > inner do line = line.substr(0, inner)
+                line += string(inner - line.size(), ' ')
+                let is_selected = index == selected
+                Ncurses::add_col(y, left + 1, line, is_selected ? 4 : 0)
+                if is_selected || index >= total do continue
+                Ncurses::mark_until(y, left + 1, 9, 1)
+                int detail_x = 2 + word_width + 2
+                if detail_x < inner do Ncurses::mark_until(y, left + 1 + detail_x, 7, inner - detail_x)
             ;
-            let box_str = ""
-            for i until width
-                box_str += "─"
-            ;
-            Ncurses::add_col(offset.y + positioned_y - reverse, x - 1, $"┌{box_str}┐", 1)
-            Ncurses::add_col(offset.y + positioned_y - reverse + matching_index + 1, x - 1, $"└{box_str}┘", 1)
+            Ncurses::move_curs(offset + _selector - internal_offset)
+
             let key = Ncurses::key()
             switch key
-            case KEY_BTAB
-            case 27 do return
+            case KEY_BTAB do return
             case '\t'
-            case '\n' dore text_editing(TextEdit::Insert, String(unique_matches[selected]).replace(suggestion, "", 1))
-            case KEY_UP dobr selected = max(selected - 1, 0)
-            case KEY_DOWN dobr selected = min(selected + 1, max_size - 1)
-            case KEY_LEFT dore move(Dir::Left)
-            case KEY_RIGHT dore move(Dir::Right)
-            case KEY_HOME dore move_home()
-            case KEY_END dore move(Dir::Right, 100000, false)
-            case KEY_PPAGE dobr selected = 0
-            case KEY_NPAGE dobr selected = max_size - 1
+            case '\n'
+                accept_suggestion(prefix, found[selected].word)
+                return
+            case KEY_UP
+            case 16
+                selected = selected == 0 ? total - 1 : selected - 1
+                break
+            case KEY_DOWN
+            case 14
+                selected = selected + 1 >= total ? 0 : selected + 1
+                break
+            case KEY_PPAGE dobr selected = max(selected - visible, 0)
+            case KEY_NPAGE dobr selected = min(selected + visible, total - 1)
             case '\b'
             case 127
-            case KEY_BACKSPACE dore text_editing(TextEdit::RemoveChar)
-            default dore text_editing(TextEdit::Insert, string(1, key))
+            case KEY_BACKSPACE
+                text_editing(TextEdit::RemoveChar)
+                selected = 0
+                scroll = 0
+                break
+            default
+                if Completion::is_word_char(key)
+                    text_editing(TextEdit::Insert, string(1, key))
+                    selected = 0
+                    scroll = 0
+                    break
+                ;
+                ungetch(key)
+                return
             ;
         ;
     ;

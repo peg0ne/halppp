@@ -2,3 +2,4 @@ bin/*
 *_uhvim
 *_rhvim
 *.ha.json
+.halppp-cache/

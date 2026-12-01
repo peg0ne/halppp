@@ -131,6 +131,26 @@ hide
 -   `SPACE + up` -> increase size of editor
 -   `SPACE + down` -> decrease size of editor
 
+### Suggestions
+
+Typing a word in `Insert` mode opens a list of completions. A word matches when it starts with what you typed
+(any case), or when your letters appear in it in order starting with its first letter: `gsug` finds `get_suggestions`.
+Exact prefix matches come first, then any-case prefixes, then the in-order matches.
+Within those, words used in the current file come first (the more often, the higher), then words from other open editors of the same file type,
+then words from the rest of the project. For `.ha` projects, the project words also include the installed halppp library.
+The project is read in the background when a file is opened and re-read at most every 30 seconds.
+
+For `.ha` files each entry shows what it is (`f` fn, `c` class, `s` struct, `e` enum, `k` keyword) and its signature,
+e.g. `f get_suggestions  string text, Vector *pos => bool`.
+
+-   keep typing / `BACKSPACE` -> narrow or widen the list
+-   `TAB` / `ENTER` -> insert the selected word
+-   `UP` / `DOWN` (or `CTRL + p` / `CTRL + n`) -> select, wrapping around
+-   `PGUP` / `PGDN` -> move the selection a page
+-   `SHIFT + TAB` -> close the list
+-   `ESC` -> close the list and go back to `Normal` mode
+-   any other key closes the list and does what it normally does
+
 ### Spiral layout
 
 Editors normally sit side by side. To switch to the spiral layout, use `:layout spiral`, or `editor toggle spiral layout` from the command pallete (`SPACE + p`, search `spiral`).
