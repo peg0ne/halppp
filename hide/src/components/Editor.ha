@@ -1,19 +1,14 @@
 get => textediting/[Edits, Sorting]
 get => Lgrep, CommandPallete, LSP, Completion
 
-// One line as it was before an edit, for undo/redo
-struct UndoEntry
-    string text = ""
-    int type = 0
-    int posy = 0
-    int posx = 0
-    UndoEntry => do return
-    UndoEntry string text, int type, int posy, int posx =>
-        this->text = text
-        this->type = type
-        this->posy = posy
-        this->posx = posx
-    ;
+// One edit for undo/redo: lines [start, start + before.size()) became `after`
+struct UndoStep
+    int start = 0
+    vector<string> before = {}
+    vector<string> after = {}
+    Vector cursor_before = Vector(0,0)
+    Vector cursor_after = Vector(0,0)
+    UndoStep => do return
 ;
 
 class Editor => IContent
@@ -37,8 +32,13 @@ class Editor => IContent
     CommandPallete *_command_pallete
     Mode _current_mode = Mode::Normal
     bool _in_suggestions = false
-    vector<UndoEntry> _undo_history = {}
-    vector<UndoEntry> _redo_history = {}
+    vector<UndoStep> _undo_history = {}
+    vector<UndoStep> _redo_history = {}
+    // The text as of the last recorded edit, to diff the next one against
+    vector<string> _shadow = {}
+    Vector _pending_cursor = Vector(0,0)
+    // >0 while text_editing runs; edits nested in it belong to the same undo step
+    int _edit_depth = 0
     Editor string path, vector<string> *shared_buffer, IContainer *status_line, CommandPallete *command_pallete =>
         _origin = new VerticalLayout(Fill::FlexCustom)
         _highlighter = Some(new Highlighter(path))
@@ -63,6 +63,7 @@ class Editor => IContent
     fn clear_history =>
         _undo_history.clear()
         _redo_history.clear()
+        _shadow = _text.as_vec()
         remove(json_path())
     ;
 pub 
@@ -94,6 +95,7 @@ pub
             clear_history()
         ;
         _text = readlines(_path)
+        _shadow = _text.as_vec()
         _content->SetContent(_text)
         Completion::refresh(_path)
         move_to(found_at_line)
@@ -271,6 +273,7 @@ pub
     fn text_editing TextEdit te, Option<string> text_opt, bool is_multi =>
         if _text.size() == 0 do _text.add("")
         content_change(te)
+        _edit_depth++
         List<Vector*> selections = List<Vector*>({&_selector})
         let text = ""
         select t from text_opt do text = t
@@ -288,7 +291,6 @@ pub
             break
         case TextEdit::Insert
             foreach s in selections do insert_text(text, s)
-            get_suggestions(text, &_selector)
             break
         case TextEdit::InsertNl
             sort(selections.begin(), selections.end(), &selection_comparer_rev_ptr)
@@ -329,6 +331,10 @@ pub
             break
         default do break
         ;
+        _edit_depth--
+        if _edit_depth == 0 do checkpoint()
+        // After the step is recorded, so each key typed in the popup is its own step
+        if te == TextEdit::Insert do get_suggestions(text, &_selector)
     ;
     fn find bool is_reverse = false, bool should_move = true => string
         if _text.size() == 0 doremi ""
