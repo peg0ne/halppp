@@ -151,6 +151,9 @@ fn main =>
     CompletionTest::expect_first(in_area, "hel", "helper", 'f')
     CompletionTest::expect_first(in_main, "let x = new Sq", "Square", 'c')
     CompletionTest::expect_first(in_main, "fo", "foreach", 'k')
+    // `<` after a value is a comparison, after a type a generic
+    CompletionTest::expect_first(in_main, "if sq<tot", "total", 'v')
+    CompletionTest::expect_first(in_main, "let x = vector<Squ", "Square", 'c')
 
     let total = CompletionTest::run(in_main, "tot").matches
     CompletionTest::check(total.size() > 0 && total[0].detail == "double", "local type shown", CompletionTest::run(in_main, "tot"))
@@ -176,6 +179,15 @@ fn main =>
     CompletionTest::expect_definition(in_main, "make_square()", 3, "make_square", 26, "")
     CompletionTest::expect_definition(in_main, "Colour::Red", 9, "Red", 23, "Colour")
     CompletionTest::expect_definition(in_main, "Square()", 2, "Square", 18, "")
+    // Inside Shape, an untyped receiver must not narrow `name` to Shape's own member
+    let unknown = CompletionTest::run(in_area, "mystery.name")
+    CompletionTest::text.set(in_area, "        mystery.name")
+    let sites = Completion::definitions(&CompletionTest::text, "sample.ha", in_area, 17)
+    let has_other = false
+    foreach site in sites
+        if site.owner != "Shape" do has_other = true
+    ;
+    CompletionTest::check(has_other, "unknown receiver offers every definition", unknown)
 
     println(CompletionTest::failures == 0 ? "all passed" : $"{CompletionTest::failures} failed")
     exit(CompletionTest::failures == 0 ? 0 : 1)

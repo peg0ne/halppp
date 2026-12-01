@@ -22,6 +22,8 @@ struct StashedBuffer
     Vector offset = Vector(0,0)
     // Had edits that were not written when it was stashed
     bool dirty = false
+    // The file on disk when it was stashed, to notice it changing meanwhile
+    vector<string> disk = {}
     StashedBuffer => do return
 ;
 
@@ -80,14 +82,12 @@ class Editor => IContent
         Completion::add_buffer(&_text, &_path)
         open(path)
     ;
-    // Undo history used to live in <file>.json; it is kept in memory now,
-    // the old file is only removed in case an older hide left one behind
-    fn json_path => string doremi $"{_path}.json"
+    // Undo history lives in memory. (It used to be <file>.json, which opening a file deleted,
+    // whatever that file really was)
     fn clear_history =>
         _undo_history.clear()
         _redo_history.clear()
         _shadow = _text.as_vec()
-        remove(json_path())
     ;
 pub 
     fn path => string doremi _path
@@ -102,7 +102,7 @@ pub
     // and undo history, and a file shown before comes back the same way instead of being re-read.
     // Opening the file already shown only moves the cursor
     fn open string path, int found_at_line = 0, bool is_navigate = false =>
-        if _path != path
+        if !same_file(_path, path)
             if _position_in_documents.len() > 0 && !is_navigate
                 let pos_vec = _position_in_documents.as_vec_ptr()
                 pos_vec->at(_position_in_history) = _selector.y + 1
@@ -126,6 +126,16 @@ pub
         elif _text.size() == 0
             _text = readlines(_path)
             clear_history()
+        ;
+        elif !has_changes()
+            // Same file without unsaved edits: pick up changes made on disk meanwhile
+            let on_disk = readlines(_path)
+            if on_disk != _text.as_vec()
+                _text = List<string>(on_disk)
+                clear_history()
+                _selections.clear()
+                _selector = Vector(0, min(_selector.y, max((int)on_disk.size() - 1, 0)))
+            ;
         ;
         _content->SetContent(_text)
         Completion::refresh(_path)
@@ -257,10 +267,23 @@ pub
         ;
         return String(content).strip_end()
     ;
+    // The same file however its path is spelled (`./a.ha`, `a.ha`, `src/../a.ha`)
+    fn same_file string a, string b => bool
+        if a == b doremi true
+        if a == "" || b == "" doremi false
+        return CodeParse::canonical(a) == CodeParse::canonical(b)
+    ;
+    // A one-line message at the bottom of the screen, until a key is pressed
+    fn notify string message =>
+        Ncurses::col(1)
+        Ncurses::add(LINES-1, 0, message)
+        Ncurses::col(1,false)
+        Ncurses::key()
+    ;
     fn stash_current =>
         if _path == "" do return
         for i until _stashed.size()
-            if _stashed[i].path == _path dobr _stashed.erase(_stashed.begin() + i)
+            if same_file(_stashed[i].path, _path) dobr _stashed.erase(_stashed.begin() + i)
         ;
         checkpoint()
         let stash = StashedBuffer()
@@ -272,16 +295,17 @@ pub
         stash.selector = _selector
         stash.offset = _offset
         stash.dirty = has_changes()
+        stash.disk = readlines(_path)
         _stashed.push_back(stash)
     ;
     fn restore_stashed string path => bool
         for i until _stashed.size()
-            if _stashed[i].path != path do continue
+            if !same_file(_stashed[i].path, path) do continue
             let stash = _stashed[i]
             _stashed.erase(_stashed.begin() + i)
+            let on_disk = readlines(path)
             // Without unsaved edits, a file changed on disk meanwhile is read again (cursor kept)
             if !stash.dirty
-                let on_disk = readlines(path)
                 if on_disk != stash.text
                     _text = List<string>(on_disk)
                     clear_history()
@@ -296,6 +320,10 @@ pub
             _redo_history = stash.redo
             _selector = stash.selector
             _offset = stash.offset
+            // Unsaved edits win, but say so when the file changed on disk since it was left
+            if stash.dirty && on_disk != stash.disk
+                notify($"{path} changed on disk since you left it; your unsaved edits are shown and :w will overwrite it")
+            ;
             return true
         ;
         return false
@@ -304,6 +332,10 @@ pub
     fn unsaved_stashed => vector<string>
         vector<string> paths = {}
         foreach stash in _stashed
+            // Never-written new file left empty
+            if stash.text.size() == 0 || (stash.text.size() == 1 && stash.text[0].size() == 0)
+                if read(stash.path).is_none() do continue
+            ;
             let content = ""
             foreach i, line in stash.text
                 content += line
@@ -768,7 +800,10 @@ pub
             internal_run = true
             let cmd = Command::Nop
             let key = Ncurses::key()
-            if key == KEY_F(1) doremi Command::Terminal
+            if key == KEY_F(1)
+                close_suggestions()
+                return Command::Terminal
+            ;
             let popup_was_open = _popup_open && _current_mode == Mode::Insert
             _popup_touched = false
             if popup_was_open && suggestion_key(key) do continue

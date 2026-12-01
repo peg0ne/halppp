@@ -4,6 +4,7 @@ private fn run_nor int key => Command
     > set_cursor_mode this (int value, bool is_mod = false)
         if (is_mod) do _modifier = String("")
         set_cursor_shape(value)
+        close_suggestions()
         _current_mode = Mode::Insert
         draw(6)
         return Command::ModeInsert

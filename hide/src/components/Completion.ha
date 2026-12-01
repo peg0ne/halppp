@@ -1,4 +1,4 @@
-inc => unordered_map, unordered_set, future, ctime
+inc => unordered_map, unordered_set, ctime, thread, memory, atomic
 get => Lgrep, CodeParse
 
 // A word that can be suggested, with where it was defined (kind + signature) and
@@ -122,7 +122,11 @@ pub
     static long project_time
     static bool has_pending
     static string pending_ext
-    static future<ProjectIndex> pending
+    // The index being built on a detached thread: quitting never waits for it
+    static shared_ptr<ProjectIndex> pending_result
+    static shared_ptr<atomic<bool>> pending_ready
+    // Set when hide quits so a running build stops reading files
+    static atomic<bool> stopping
     // The request being completed
     static vector<string> *ctx_lines
     static BufferScan *ctx_scan
@@ -284,6 +288,7 @@ pub
         ;
         int file_count = 0
         foreach f in files
+            if stopping.load() do break
             if CodeParse::extension(f) != ext do continue
             if file_count >= max_index_files() do break
             file_count++
@@ -321,15 +326,16 @@ pub
         if ext == "" do return
         long now = time(0)
         if has_pending
-            if pending.wait_for(chrono::seconds(0)) != future_status::ready do return
-            project = pending.get()
+            if !pending_ready->load() do return
+            project = *pending_result
+            pending_result = nullptr
             project_ext = pending_ext
             project_time = now
             has_pending = false
         ;
         if ext == project_ext && now - project_time < index_seconds() do return
         pending_ext = ext
-        pending = async(launch::async, Completion::build_index, ext)
+        raw { auto result = std::make_shared<ProjectIndex>(); auto ready = std::make_shared<std::atomic<bool>>(false); pending_result = result; pending_ready = ready; std::thread([result, ready, ext]() { *result = Completion::build_index(ext); ready->store(true); }).detach(); }
         has_pending = true
     ;
 
@@ -923,7 +929,15 @@ pub
         let before = CodeParse::trim(line.substr(0, start))
         if before.size() == 0 doremi false
         let t = CodeParse::trim(line)
-        if before.back() == '<' doremi before.size() > 1 && is_word_char(before[before.size() - 2])
+        if before.back() == '<'
+            // `List<` but not `count<`
+            int end = before.size() - 1
+            int begin = end
+            while begin > 0 && is_word_char(before[begin - 1]) do begin--
+            let name = before.substr(begin, end - begin)
+            let c = ClassInfo()
+            return name.size() > 0 && (is_builtin_type(name) || find_class(name, &c))
+        ;
         if before.size() >= 3 && before.compare(before.size() - 3, 3, "new") == 0
             return before.size() == 3 || !is_word_char(before[before.size() - 4])
         ;
@@ -1118,6 +1132,8 @@ pub
             ;
             if result.size() > 0 doremi result
         ;
+        // A receiver whose type is unknown could be anything: offer every match
+        if op.size() > 0 doremi found
         if ctx_class.size() > 0
             foreach site in found
                 if site_owned_by(site, ctx_class) do result.push_back(site)

@@ -65,5 +65,6 @@ pub fn templates =>
             draw(6)
         ;
         _current_mode = Mode::Normal
+        close_suggestions()
     ;
 ;
