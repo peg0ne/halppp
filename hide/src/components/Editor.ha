@@ -22,8 +22,8 @@ struct StashedBuffer
     Vector offset = Vector(0,0)
     // Had edits that were not written when it was stashed
     bool dirty = false
-    // The file on disk when it was stashed, to notice it changing meanwhile
-    vector<string> disk = {}
+    vector<string> clean_text = {}
+    vector<string> disk_seen = {}
     StashedBuffer => do return
 ;
 
@@ -64,6 +64,10 @@ class Editor => IContent
     int _edit_depth = 0
     // Files opened earlier in this editor, so switching back doesn't re-read them from disk
     vector<StashedBuffer> _stashed = {}
+    // The text when it was last read or written, and the file as read then: tells
+    // "edited here" (text != _clean_text) apart from "changed on disk" (file != _disk_seen)
+    vector<string> _clean_text = {}
+    vector<string> _disk_seen = {}
     Editor string path, vector<string> *shared_buffer, IContainer *status_line, CommandPallete *command_pallete =>
         _origin = new VerticalLayout(Fill::FlexCustom)
         _highlighter = Some(new Highlighter(path))
@@ -121,18 +125,21 @@ pub
             if !restore_stashed(path)
                 _text = readlines(_path)
                 clear_history()
+                mark_clean()
             ;
         ;
         elif _text.size() == 0
             _text = readlines(_path)
             clear_history()
+            mark_clean()
         ;
-        elif !has_changes()
+        elif !has_unsaved_edits()
             // Same file without unsaved edits: pick up changes made on disk meanwhile
             let on_disk = readlines(_path)
-            if on_disk != _text.as_vec()
+            if on_disk != _disk_seen
                 _text = List<string>(on_disk)
                 clear_history()
+                mark_clean()
                 _selections.clear()
                 _selector = Vector(0, min(_selector.y, max((int)on_disk.size() - 1, 0)))
             ;
@@ -273,6 +280,11 @@ pub
         if a == "" || b == "" doremi false
         return CodeParse::canonical(a) == CodeParse::canonical(b)
     ;
+    fn mark_clean =>
+        _clean_text = _text.as_vec()
+        _disk_seen = readlines(_path)
+    ;
+    fn has_unsaved_edits => bool doremi _text.as_vec() != _clean_text
     // A one-line message at the bottom of the screen, until a key is pressed
     fn notify string message =>
         Ncurses::col(1)
@@ -294,8 +306,9 @@ pub
         stash.redo = _redo_history
         stash.selector = _selector
         stash.offset = _offset
-        stash.dirty = has_changes()
-        stash.disk = readlines(_path)
+        stash.dirty = has_unsaved_edits()
+        stash.clean_text = _clean_text
+        stash.disk_seen = _disk_seen
         _stashed.push_back(stash)
     ;
     fn restore_stashed string path => bool
@@ -304,11 +317,14 @@ pub
             let stash = _stashed[i]
             _stashed.erase(_stashed.begin() + i)
             let on_disk = readlines(path)
+            _clean_text = stash.clean_text
+            _disk_seen = stash.disk_seen
             // Without unsaved edits, a file changed on disk meanwhile is read again (cursor kept)
             if !stash.dirty
-                if on_disk != stash.text
+                if on_disk != stash.disk_seen
                     _text = List<string>(on_disk)
                     clear_history()
+                    mark_clean()
                     _selector = Vector(0, min(stash.selector.y, max((int)on_disk.size() - 1, 0)))
                     _offset = stash.offset
                     return true
@@ -321,28 +337,18 @@ pub
             _selector = stash.selector
             _offset = stash.offset
             // Unsaved edits win, but say so when the file changed on disk since it was left
-            if stash.dirty && on_disk != stash.disk
+            if stash.dirty && on_disk != stash.disk_seen
                 notify($"{path} changed on disk since you left it; your unsaved edits are shown and :w will overwrite it")
             ;
             return true
         ;
         return false
     ;
-    // Files kept in this editor (not the one shown) whose text differs from what is on disk
+    // Files kept in this editor (not the one shown) with edits that were never written
     fn unsaved_stashed => vector<string>
         vector<string> paths = {}
         foreach stash in _stashed
-            // Never-written new file left empty
-            if stash.text.size() == 0 || (stash.text.size() == 1 && stash.text[0].size() == 0)
-                if read(stash.path).is_none() do continue
-            ;
-            let content = ""
-            foreach i, line in stash.text
-                content += line
-                if i < stash.text.size() - 1 do content += "\n"
-            ;
-            let on_disk = read(stash.path)
-            if on_disk.is_none() || String(on_disk.value_or("")).strip_end() != String(content).strip_end() do paths.push_back(stash.path)
+            if stash.dirty do paths.push_back(stash.path)
         ;
         return paths
     ;
@@ -354,7 +360,10 @@ pub
         ;
         return true
     ;
-    fn write_content => do write(to_complete_str() + "\n", _path)
+    fn write_content =>
+        write(to_complete_str() + "\n", _path)
+        mark_clean()
+    ;
     fn sort_selections => do sort(_selections.begin(), _selections.end(), &selection_comparer)
     fn sort_selections_rev => do sort(_selections.begin(), _selections.end(), &selection_comparer_rev)
     fn add_selector bool is_word = false =>
