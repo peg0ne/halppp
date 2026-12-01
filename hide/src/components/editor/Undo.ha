@@ -11,6 +11,11 @@ private fn content_change TextEdit edit =>
 // Records what changed since the last checkpoint as one undo step
 private fn checkpoint =>
     let current = _text.as_vec_ptr()
+    // An empty buffer gets a "" line before its first edit: that is not an edit to undo
+    if _shadow.size() == 0 && current->size() == 1 && current->at(0).size() == 0
+        _shadow.push_back("")
+        return
+    ;
     int old_size = _shadow.size()
     int new_size = current->size()
     int prefix = 0

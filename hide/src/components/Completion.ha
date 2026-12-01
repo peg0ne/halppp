@@ -263,14 +263,15 @@ pub
                 ;
             ;
             if t =|= "pub" : "private" : "protected" do continue
+            // The first line of the class body sets the member indentation, whatever it declares
+            let in_class = current.name.size() > 0 && ind > class_indent
+            if in_class && member_indent < 0 do member_indent = ind
             let found = line_definition(*line)
             if found.word.size() > 0
                 (*out)[found.word].push_back(DefinitionSite(found.word, file, i + 1, found.detail, 'f', current.name))
                 continue
             ;
-            if current.name.size() == 0 || ind <= class_indent do continue
-            if member_indent < 0 do member_indent = ind
-            if ind != member_indent do continue
+            if !in_class || ind != member_indent do continue
             vector<MemberInfo> members = {}
             CodeParse::parse_member(*line, &current, 'u', &members)
             foreach m in members do (*out)[m.name].push_back(DefinitionSite(m.name, file, i + 1, m.detail, m.kind, current.name))

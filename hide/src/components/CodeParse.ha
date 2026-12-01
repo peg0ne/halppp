@@ -79,9 +79,20 @@ pub
         if s.size() < word.size() || s.compare(0, word.size(), word) != 0 doremi false
         return s.size() == word.size() || !is_word_char(s[word.size()])
     ;
+    // Cuts a `//` comment, but not a `//` inside "..." or '...'
     static fn strip_comment string s =>  string
-        let at = s.find("//")
-        return at == string::npos ? s : s.substr(0, at)
+        char quote = 0
+        for i until s.size()
+            let ch = s[i]
+            if quote != 0
+                if ch == '\\' doco i++
+                if ch == quote do quote = 0
+                continue
+            ;
+            if ch == '"' || ch == '\'' doco quote = ch
+            if ch == '/' && i + 1 < s.size() && s[i + 1] == '/' doremi s.substr(0, i)
+        ;
+        return s
     ;
     static fn extension string path => string
         let dot = path.rfind('.')

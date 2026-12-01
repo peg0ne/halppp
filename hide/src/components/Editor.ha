@@ -352,14 +352,8 @@ pub
         ;
         return paths
     ;
-    fn has_changes => bool
-        if _path == "" doremi false
-        if _text.len() == 0 doremi false
-        select content from read(_path)
-            return String(content).strip_end() != to_complete_str()
-        ;
-        return true
-    ;
+    // Edits made here and not written (a file only changed on disk doesn't count)
+    fn has_changes => bool doremi _path != "" && has_unsaved_edits()
     fn write_content =>
         write(to_complete_str() + "\n", _path)
         mark_clean()

@@ -189,6 +189,19 @@ fn main =>
     ;
     CompletionTest::check(has_other, "unknown receiver offers every definition", unknown)
 
+    // A class starting with a fn: its body's locals are not fields, the real field is
+    vector<string> k_lines = {"class K", "pub", "    fn f =>", "        int local = 0", "    ;", "    int real_field = 1", ";"}
+    unordered_map<string, vector<DefinitionSite>> k_sites = {}
+    Completion::collect_sites(&k_lines, "k.ha", &k_sites)
+    let field_ok = k_sites.count("real_field") > 0 && k_sites["real_field"][0].owner == "K" && k_sites.count("local") == 0
+    CompletionTest::check(field_ok, "fields of a class that starts with a fn", CompletionResult())
+    // `//` inside a string is not a comment
+    let stripped = CodeParse::strip_comment("fn fetch string url = \"http://x\" => Response // note")
+    CompletionTest::check(stripped == "fn fetch string url = \"http://x\" => Response ", "quoted // kept", CompletionResult())
+    let sig = FnSignature()
+    CodeParse::parse_fn("fn fetch string url = \"http://x\" => Response", &sig)
+    CompletionTest::check(sig.ret == "Response", "return type after a quoted //", CompletionResult())
+
     println(CompletionTest::failures == 0 ? "all passed" : $"{CompletionTest::failures} failed")
     exit(CompletionTest::failures == 0 ? 0 : 1)
 ;
