@@ -11,6 +11,20 @@ struct UndoStep
     UndoStep => do return
 ;
 
+// A file this editor switched away from, kept as it was (unsaved edits, undo history, cursor)
+struct StashedBuffer
+    string path = ""
+    vector<string> text = {}
+    vector<string> shadow = {}
+    vector<UndoStep> undo = {}
+    vector<UndoStep> redo = {}
+    Vector selector = Vector(0,0)
+    Vector offset = Vector(0,0)
+    // Had edits that were not written when it was stashed
+    bool dirty = false
+    StashedBuffer => do return
+;
+
 class Editor => IContent
     string _path = ""
     bool _num_diff = false
@@ -46,6 +60,8 @@ class Editor => IContent
     Vector _pending_cursor = Vector(0,0)
     // >0 while text_editing runs; edits nested in it belong to the same undo step
     int _edit_depth = 0
+    // Files opened earlier in this editor, so switching back doesn't re-read them from disk
+    vector<StashedBuffer> _stashed = {}
     Editor string path, vector<string> *shared_buffer, IContainer *status_line, CommandPallete *command_pallete =>
         _origin = new VerticalLayout(Fill::FlexCustom)
         _highlighter = Some(new Highlighter(path))
@@ -82,13 +98,16 @@ pub
         select h from _highlighter do delete(h)
         _highlighter = Some(new Highlighter($"temp.{syntax}"))
     ;
+    // Shows `path` in this editor. The file being left is kept in memory with its unsaved edits
+    // and undo history, and a file shown before comes back the same way instead of being re-read.
+    // Opening the file already shown only moves the cursor
     fn open string path, int found_at_line = 0, bool is_navigate = false =>
-        clear_history()
         if _path != path
             if _position_in_documents.len() > 0 && !is_navigate
                 let pos_vec = _position_in_documents.as_vec_ptr()
                 pos_vec->at(_position_in_history) = _selector.y + 1
             ;
+            stash_current()
             _offset = Vector(0,0)
             _selector = Vector(0,0)
             _selections.clear()
@@ -99,10 +118,15 @@ pub
             ;
             _highlighter = Some(new Highlighter(path))
             _header->SetLabel($"| {_path}")
+            if !restore_stashed(path)
+                _text = readlines(_path)
+                clear_history()
+            ;
+        ;
+        elif _text.size() == 0
+            _text = readlines(_path)
             clear_history()
         ;
-        _text = readlines(_path)
-        _shadow = _text.as_vec()
         _content->SetContent(_text)
         Completion::refresh(_path)
         move_to(found_at_line)
@@ -232,6 +256,63 @@ pub
             if i < _text.len() - 1 do content += "\n"
         ;
         return String(content).strip_end()
+    ;
+    fn stash_current =>
+        if _path == "" do return
+        for i until _stashed.size()
+            if _stashed[i].path == _path dobr _stashed.erase(_stashed.begin() + i)
+        ;
+        checkpoint()
+        let stash = StashedBuffer()
+        stash.path = _path
+        stash.text = _text.as_vec()
+        stash.shadow = _shadow
+        stash.undo = _undo_history
+        stash.redo = _redo_history
+        stash.selector = _selector
+        stash.offset = _offset
+        stash.dirty = has_changes()
+        _stashed.push_back(stash)
+    ;
+    fn restore_stashed string path => bool
+        for i until _stashed.size()
+            if _stashed[i].path != path do continue
+            let stash = _stashed[i]
+            _stashed.erase(_stashed.begin() + i)
+            // Without unsaved edits, a file changed on disk meanwhile is read again (cursor kept)
+            if !stash.dirty
+                let on_disk = readlines(path)
+                if on_disk != stash.text
+                    _text = List<string>(on_disk)
+                    clear_history()
+                    _selector = Vector(0, min(stash.selector.y, max((int)on_disk.size() - 1, 0)))
+                    _offset = stash.offset
+                    return true
+                ;
+            ;
+            _text = List<string>(stash.text)
+            _shadow = stash.shadow
+            _undo_history = stash.undo
+            _redo_history = stash.redo
+            _selector = stash.selector
+            _offset = stash.offset
+            return true
+        ;
+        return false
+    ;
+    // Files kept in this editor (not the one shown) whose text differs from what is on disk
+    fn unsaved_stashed => vector<string>
+        vector<string> paths = {}
+        foreach stash in _stashed
+            let content = ""
+            foreach i, line in stash.text
+                content += line
+                if i < stash.text.size() - 1 do content += "\n"
+            ;
+            let on_disk = read(stash.path)
+            if on_disk.is_none() || String(on_disk.value_or("")).strip_end() != String(content).strip_end() do paths.push_back(stash.path)
+        ;
+        return paths
     ;
     fn has_changes => bool
         if _path == "" doremi false

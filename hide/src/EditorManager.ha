@@ -169,12 +169,16 @@ pub
         if _editors.size() == 0 doremi Command::Exit
         _origin->clear()
         select a from _activeEditor
-            if !a->has_changes() || forced
+            let unsaved = a->unsaved_stashed()
+            if (!a->has_changes() && unsaved.size() == 0) || forced
                 a->close()
             ;
             else
+                let others = ""
+                foreach p in unsaved do others += $" {p}"
+                let message = a->has_changes() ? "Buffer has changes please use q! if you really want to quit." : $"Unsaved changes in{others}, open them to write or use q!"
                 Ncurses::col(1)
-                Ncurses::add(LINES-1, 0, "Buffer has changes please use q! if you really want to quit.")
+                Ncurses::add(LINES-1, 0, message)
                 Ncurses::col(1,false)
                 Ncurses::key()
                 return Command::ModeCmdHan
