@@ -1,7 +1,41 @@
 get => ErrorChecker
+inc => unordered_map
+
+// Where one syntax rule colours a line, relative to the line's start
+struct HighlightMark
+    int position = 0
+    int len = 0
+    short color = 0
+    bool bold = false
+    bool dim = false
+    HighlightMark => do return
+    HighlightMark int position, int len, short color, bool bold, bool dim =>
+        this->position = position
+        this->len = len
+        this->color = color
+        this->bold = bold
+        this->dim = dim
+    ;
+;
 
 class Highlighter
     Syntax _syntax
+    // Regex results per line text: most lines don't change between draws
+    unordered_map<string, vector<HighlightMark>> _marks_cache = {}
+    fn max_cached_lines => int doremi 5000
+    fn line_marks string line => vector<HighlightMark>
+        let cached = _marks_cache.find(line)
+        if cached != _marks_cache.end() doremi cached->second
+        vector<HighlightMark> marks = {}
+        foreach part in _syntax.custom()
+            foreach m in re(line, part.expr, part.capture)
+                marks.push_back(HighlightMark(m.position, m.reg_match.size(), part.color, part.bold, part.dim))
+            ;
+        ;
+        if _marks_cache.size() >= max_cached_lines() do _marks_cache.clear()
+        _marks_cache.emplace(line, marks)
+        return marks
+    ;
     Highlighter => do return
     Highlighter string filename =>
         let split = String(filename).split('.')
@@ -10,6 +44,7 @@ class Highlighter
     ;
 pub
     fn new_syntax string filename =>
+        _marks_cache.clear()
         _syntax.destruct()
         let split = String(filename).split('.')
         let type = split.at(split.size()-1)
@@ -29,7 +64,6 @@ pub
         ;
         let y = 0
         let boxes = _syntax.boxing()
-        let custom = _syntax.custom()
         let offset = container->Offset()
         let size = container->Size()
         offset.x += x_offset
@@ -49,23 +83,20 @@ pub
                     else do break
                 ;
             ;
-            foreach part in custom
-                let matches = re(line, part.expr, part.capture)
-                foreach m in matches
-                    let start = m.position + offset.x
-                    let len = m.reg_match.size()
-                    if start > end do continue
-                    if start + len > end
-                        len = end - start
-                    ;
-                    Ncurses::mark_until(
-                        y + offset.y,
-                        start,
-                        part.color, 
-                        len,
-                        part.bold,
-                        part.dim)
+            foreach mark in line_marks(line)
+                let start = mark.position + offset.x
+                let len = mark.len
+                if start > end do continue
+                if start + len > end
+                    len = end - start
                 ;
+                Ncurses::mark_until(
+                    y + offset.y,
+                    start,
+                    mark.color, 
+                    len,
+                    mark.bold,
+                    mark.dim)
             ;
             foreach box in boxes
                 highlight_pairs(line, box.start,

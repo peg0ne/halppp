@@ -136,12 +136,31 @@ hide
 Typing a word in `Insert` mode opens a list of completions. A word matches when it starts with what you typed
 (any case), or when your letters appear in it in order starting with its first letter: `gsug` finds `get_suggestions`.
 Exact prefix matches come first, then any-case prefixes, then the in-order matches.
-Within those, words used in the current file come first (the more often, the higher), then words from other open editors of the same file type,
-then words from the rest of the project. For `.ha` projects, the project words also include the installed halppp library.
+
+Within those, what fits where the cursor is comes first:
+1. variables of the fn you are in (its parameters, `let`, `for`, `foreach`, `select` and typed declarations), with their type
+2. fields and fns of the class you are in, including what its `extend =>` files add and what it inherits
+3. words used near the cursor, then the rest of the current file (the more often, the higher)
+4. words from other open editors of the same file type, then the rest of the project
+   (for `.ha` projects also the installed halppp library)
+
+Keywords rank higher at the start of a statement. Where a type is expected (after `new`, after `=>` on a `fn` or `class` line,
+or inside `<>`), only classes, structs, enums and built-in types are listed.
+
+#### Members
+
+In `.ha` files, typing `.` or `->` after a variable lists the fields and fns of its type, and `::` after a class or enum
+lists its static members or values. The type is worked out from the code:
+`let x = Foo()`, `let x = new Foo()`, `Foo *x`, fn parameters, `foreach`, `select`, `this`, fields of the current class,
+and chains like `_content->Offset().` or `words.at(0).` (fn return types, `[]` on vectors, lists, maps and strings).
+Base classes are included, generic types are filled in (`List<string>.at` returns `string`), private and protected members
+are only listed inside the class (or a class deriving from it), and `string`, `vector` and `unordered_map` have their common methods.
+When the type can't be worked out nothing is listed.
+
 The project is read in the background when a file is opened and re-read at most every 30 seconds.
 
-For `.ha` files each entry shows what it is (`f` fn, `c` class, `s` struct, `e` enum, `k` keyword) and its signature,
-e.g. `f get_suggestions  string text, Vector *pos => bool`.
+Each entry shows what it is (`v` variable/field, `f` fn, `c` class, `s` struct, `e` enum or enum value, `k` keyword,
+`t` built-in type) and its type or signature, e.g. `f get_suggestions  string text, Vector *pos => bool`.
 
 -   keep typing / `BACKSPACE` -> narrow or widen the list
 -   `TAB` / `ENTER` -> insert the selected word

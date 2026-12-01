@@ -6,3 +6,4 @@ stats
 tests/*.cpp
 vibe/
 .halppp-cache/
+hide/tests/completion_test

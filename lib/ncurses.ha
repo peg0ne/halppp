@@ -78,7 +78,12 @@ pub
         if pos == 3 dore add(y, x, " ")
     ;
     static fn box_line int y, int x, int len, int pos, bool invis =>
-        if invis do pos = 3
+        if invis
+            // Blanking a row: one call instead of one per cell
+            int n = min(len, COLS - x)
+            if n > 0 && x >= 0 do mvaddnstr(y, x, string(n, ' ').c_str(), n)
+            return
+        ;
         for i until len
             if i == 0 doco box_char(y, x + i, pos)
             if i == len-1 doco stop_box_char(y, x + i, pos)

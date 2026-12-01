@@ -1,6 +1,21 @@
 get => textediting/[Edits, Sorting]
 get => Lgrep, CommandPallete, LSP, Completion
 
+// One line as it was before an edit, for undo/redo
+struct UndoEntry
+    string text = ""
+    int type = 0
+    int posy = 0
+    int posx = 0
+    UndoEntry => do return
+    UndoEntry string text, int type, int posy, int posx =>
+        this->text = text
+        this->type = type
+        this->posy = posy
+        this->posx = posx
+    ;
+;
+
 class Editor => IContent
     string _path = ""
     bool _num_diff = false
@@ -22,6 +37,8 @@ class Editor => IContent
     CommandPallete *_command_pallete
     Mode _current_mode = Mode::Normal
     bool _in_suggestions = false
+    vector<UndoEntry> _undo_history = {}
+    vector<UndoEntry> _redo_history = {}
     Editor string path, vector<string> *shared_buffer, IContainer *status_line, CommandPallete *command_pallete =>
         _origin = new VerticalLayout(Fill::FlexCustom)
         _highlighter = Some(new Highlighter(path))
@@ -40,7 +57,14 @@ class Editor => IContent
         Completion::add_buffer(&_text, &_path)
         open(path)
     ;
+    // Undo history used to live in <file>.json; it is kept in memory now,
+    // the old file is only removed in case an older hide left one behind
     fn json_path => string doremi $"{_path}.json"
+    fn clear_history =>
+        _undo_history.clear()
+        _redo_history.clear()
+        remove(json_path())
+    ;
 pub 
     fn path => string doremi _path
     fn Offset => Vector doremi _origin->Offset()
@@ -51,7 +75,7 @@ pub
         _highlighter = Some(new Highlighter($"temp.{syntax}"))
     ;
     fn open string path, int found_at_line = 0, bool is_navigate = false =>
-        remove(json_path())
+        clear_history()
         if _path != path
             if _position_in_documents.len() > 0 && !is_navigate
                 let pos_vec = _position_in_documents.as_vec_ptr()
@@ -67,7 +91,7 @@ pub
             ;
             _highlighter = Some(new Highlighter(path))
             _header->SetLabel($"| {_path}")
-            remove(json_path())
+            clear_history()
         ;
         _text = readlines(_path)
         _content->SetContent(_text)
@@ -93,7 +117,7 @@ pub
     fn close => Editor*
         set_active(false)
         Completion::remove_buffer(&_text)
-        remove(json_path())
+        clear_history()
         delete(_header)
         delete(_lines)
         delete(_content)    
@@ -147,8 +171,10 @@ pub
         _status_line->draw()
 
         //Lines
+        // Only the rows that fit are built: these used to cover the whole file on every draw
+        int rows = _content->Size().y
         let vec = List<string>()
-        for i until _text.size()
+        for i until min((int)_text.size(), rows)
             let num = i + 1 + internal_offset.y
             if _num_diff && num != _selector.y + 1 do num = abs(_selector.y - num + 1)
             if num > _text.size() do continue
@@ -158,9 +184,13 @@ pub
         _lines->draw()
 
         //Content
-        > is_within internal_offset (string text, int i) doremi i >= internal_offset.y
-        > catch_text internal_offset (string text) doremi internal_offset.x >= text.size() ? "" : text.substr(internal_offset.x)
-        let buf = linq::take(_text).where_with_iterator(is_within).operate_async(catch_text).as_list()
+        let buf = List<string>()
+        for i until rows
+            int index = internal_offset.y + i
+            if index >= _text.size() do break
+            let line = _text.at(index)
+            buf.add(internal_offset.x >= line.size() ? "" : line.substr(internal_offset.x))
+        ;
 
         _content->SetContent(buf)
         _content->draw()
@@ -422,27 +452,14 @@ pub
         pos->y++
         pos->x = 0
     ;
-    // The identifier right before the cursor
-    fn current_prefix => string
-        if _selector.y >= _text.size() doremi ""
-        let line = _text.at(_selector.y)
-        int end = min((int)line.size(), _selector.x)
-        int start = end
-        while start > 0 && Completion::is_word_char(line[start - 1]) do start--
-        if start == end || isdigit(line[start]) doremi ""
-        return line.substr(start, end - start)
-    ;
-    // The whole identifier the cursor is in or right after
-    fn current_word => string
-        let prefix = current_prefix()
-        let line = _text.at(_selector.y)
-        int end = _selector.x
-        while end < line.size() && Completion::is_word_char(line[end]) do end++
-        return prefix + line.substr(_selector.x, end - _selector.x)
-    ;
     fn get_suggestions string text, Vector *pos, bool suggestions = true =>
         if _in_suggestions || !suggestions || pos != &_selector || text.size() != 1 do return
-        if !Completion::is_word_char(text[0]) do return
+        let ch = text[0]
+        let line = _selector.y < _text.size() ? _text.at(_selector.y) : ""
+        let before = _selector.x >= 2 && _selector.x <= line.size() ? line[_selector.x - 2] : ' '
+        // Words, and members after `.`, `->` and `::`
+        let is_member = ch == '.' || (ch == '>' && before == '-') || (ch == ':' && before == ':')
+        if !Completion::is_word_char(ch) && !is_member do return
         _in_suggestions = true
         show_suggestions()
         _in_suggestions = false
@@ -462,11 +479,11 @@ pub
         let selected = 0
         let scroll = 0
         loop
-            let prefix = current_prefix()
-            if prefix.size() == 0 do return
             vector<string> keywords = {}
             select highlighter from _highlighter do keywords = highlighter->wordlist()
-            let found = Completion::matches(prefix, current_word(), _path, &_text, keywords)
+            let completion = Completion::complete(&_text, _path, _selector.y, _selector.x, keywords)
+            let prefix = completion.prefix
+            let found = completion.matches
             int total = found.size()
             if total == 0 do return
             if selected >= total do selected = total - 1
@@ -557,7 +574,7 @@ pub
                 scroll = 0
                 break
             default
-                if Completion::is_word_char(key)
+                if Completion::is_word_char(key) || (completion.is_member && key == ':' && prefix.size() == 0)
                     text_editing(TextEdit::Insert, string(1, key))
                     selected = 0
                     scroll = 0
@@ -612,27 +629,32 @@ pub
         ;
     ;
     fn comment_toggle Vector *pos => do commenting(&_text, pos)
+    // Handles keys until one needs the rest of the UI (a command other than Nop).
+    // A loop rather than calling itself per key, so the stack stays flat while typing
     fn run Mode mode, bool internal_run = false => Command
         _current_mode = mode
-        if internal_run 
-            draw(6)
-            if _global_size.x != COLS || _global_size.y != LINES
-                _global_size = Vector(COLS,LINES)
-                return Command::Nop
+        loop
+            if internal_run 
+                draw(6)
+                if _global_size.x != COLS || _global_size.y != LINES
+                    _global_size = Vector(COLS,LINES)
+                    return Command::Nop
+                ;
             ;
-        ;
-        let cmd = Command::Nop
-        let key = Ncurses::key()
-        if key == KEY_F(1) doremi cmd = Command::Terminal
-        if !run_all(key)
-            switch _current_mode
-            case Mode::Normal dobr cmd = run_nor(key)
-            case Mode::Insert dobr cmd = run_ins(key)
-            case Mode::Visual dobr cmd = run_vis(key)
-            default do break
+            internal_run = true
+            let cmd = Command::Nop
+            let key = Ncurses::key()
+            if key == KEY_F(1) doremi Command::Terminal
+            if !run_all(key)
+                switch _current_mode
+                case Mode::Normal dobr cmd = run_nor(key)
+                case Mode::Insert dobr cmd = run_ins(key)
+                case Mode::Visual dobr cmd = run_vis(key)
+                default do break
+                ;
             ;
+            if cmd != Command::Nop doremi cmd
         ;
-        return cmd == Command::Nop ? run(_current_mode, true) : cmd
     ;
     extend => editor/[Replace, Search, ViewPort, Yank, Delete, Paste]
     extend => editor/[Space, Visual, Insert, Normal, Base, All, Templates]
