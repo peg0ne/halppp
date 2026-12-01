@@ -57,6 +57,32 @@ struct SyntaxCustom
     ;
 ;
 
+// Text between `start` and `end` (end of line when `end` is empty), which may run over several lines
+// when `multiline` is set. `escape` lets a backslash escape the next character.
+// Regions without a "color" are only skipped (strings, line comments), so a `start`
+// inside them does not open another region
+struct SyntaxRegion
+    string start = ""
+    string end = ""
+    bool escape = false
+    bool multiline = false
+    bool has_color = false
+    short color = 0
+    bool bold = false
+    bool dim = false
+    SyntaxRegion => do return
+    SyntaxRegion Json *region =>
+        start = region->try_get_value_of("start", (string)"")
+        end = region->try_get_value_of("end", (string)"")
+        escape = region->try_get_value_of("escape", false)
+        multiline = region->try_get_value_of("multiline", false)
+        has_color = region->try_get("color").is_some()
+        color = region->try_get_value_of("color", 0.0)
+        bold = region->try_get_value_of("bold", false)
+        dim = region->try_get_value_of("dim", false)
+    ;
+;
+
 struct SyntaxRule
     string type
     string value
@@ -86,6 +112,7 @@ class Syntax
     string _file_type = ".txt"
     vector<SyntaxBox> _boxings = {}
     vector<SyntaxCustom> _customs = {}
+    vector<SyntaxRegion> _regions = {}
     vector<string> _wordlist = {}
     vector<SyntaxRule> _rules = {}
     vector<SyntaxTemplate> _templates = {}
@@ -109,6 +136,14 @@ class Syntax
             for i until boxings->size()
                 select box from boxings->try_get(i)
                     _boxings.push_back(SyntaxBox(box))
+                ;
+            ;
+        ;
+        select regions from _definition.try_get("regions")
+            for i until regions->size()
+                select region from regions->try_get(i)
+                    let r = SyntaxRegion(region)
+                    if r.start.size() > 0 do _regions.push_back(r)
                 ;
             ;
         ;
@@ -159,6 +194,7 @@ pub
     fn type => SyntaxType doremi _type
     fn boxing => vector<SyntaxBox> doremi _boxings
     fn custom => vector<SyntaxCustom> doremi _customs
+    fn regions => vector<SyntaxRegion>* doremi &_regions
     fn rules => vector<SyntaxRule> doremi _rules
     fn templates => vector<SyntaxTemplate> doremi _templates
     fn file_type => string doremi _file_type

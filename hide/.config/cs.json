@@ -1,5 +1,11 @@
 {
     "name": "c#",
+    "regions": [
+        { "start": "//", "end": "" },
+        { "start": "/*", "end": "*/", "multiline": true, "color": 0 },
+        { "start": "\"", "end": "\"", "escape": true },
+        { "start": "'", "end": "'", "escape": true }
+    ],
     "boxing": [
         {
             "colors": [7,8,9,1,2,3],

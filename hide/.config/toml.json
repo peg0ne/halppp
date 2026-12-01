@@ -1,5 +1,12 @@
 {
     "name": "haml",
+    "regions": [
+        { "start": "#", "end": "" },
+        { "start": "\"\"\"", "end": "\"\"\"", "multiline": true, "color": 3 },
+        { "start": "'''", "end": "'''", "multiline": true, "color": 3 },
+        { "start": "\"", "end": "\"", "escape": true },
+        { "start": "'", "end": "'" }
+    ],
     "boxing": [
         {
             "colors": [7,8,9,1,2,3],

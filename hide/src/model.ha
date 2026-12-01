@@ -70,6 +70,7 @@ pub
         //Ye ol commands
         switch cmd
         case Command::Exit
+            Completion::stopping = true
             _term.close()
             Ncurses::stop()
             return true

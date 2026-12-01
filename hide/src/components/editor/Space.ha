@@ -8,8 +8,8 @@ private fn run_space => Command
         "v - split editor vertically",
         "h - move to editor left",
         "l - move to editor right",
-        "j - move to editor up",
-        "k - move to editor down",
+        "j - move to editor down",
+        "k - move to editor up",
         "c - toggle comment",
         "P - paste word from clipboard",
         "p - open command pallete",
@@ -36,8 +36,8 @@ private fn run_space => Command
     case 'v' doremi Command::SplitVertical
     case 'h' doremi Command::EditorLeft
     case 'l' doremi Command::EditorRight
-    case 'j' doremi Command::EditorUp
-    case 'k' doremi Command::EditorDown
+    case 'j' doremi Command::EditorDown
+    case 'k' doremi Command::EditorUp
     case KEY_LEFT  dobr navigate(false)
     case KEY_RIGHT dobr navigate(true)
     case KEY_UP dobr modify_flex_size(Dir::Up)
@@ -50,7 +50,7 @@ private fn run_space => Command
         select command from result.command
             match command
                 Command::LSPSearch =>
-                    select f from LSP::show_definition(find(false, false), "ha") do open(f.file_name, f.found_at_line)
+                    go_to_definition()
                 ;
                 Command::FileSearch =>
                     select fp from LGREP::Lgrep() do open(fp)

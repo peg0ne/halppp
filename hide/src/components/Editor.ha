@@ -1,5 +1,31 @@
 get => textediting/[Edits, Sorting]
-get => Lgrep, CommandPallete, LSP
+get => Lgrep, CommandPallete, LSP, Completion
+
+// One edit for undo/redo: lines [start, start + before.size()) became `after`
+struct UndoStep
+    int start = 0
+    vector<string> before = {}
+    vector<string> after = {}
+    Vector cursor_before = Vector(0,0)
+    Vector cursor_after = Vector(0,0)
+    UndoStep => do return
+;
+
+// A file this editor switched away from, kept as it was (unsaved edits, undo history, cursor)
+struct StashedBuffer
+    string path = ""
+    vector<string> text = {}
+    vector<string> shadow = {}
+    vector<UndoStep> undo = {}
+    vector<UndoStep> redo = {}
+    Vector selector = Vector(0,0)
+    Vector offset = Vector(0,0)
+    // Had edits that were not written when it was stashed
+    bool dirty = false
+    vector<string> clean_text = {}
+    vector<string> disk_seen = {}
+    StashedBuffer => do return
+;
 
 class Editor => IContent
     string _path = ""
@@ -21,6 +47,27 @@ class Editor => IContent
     IContainer *_status_line
     CommandPallete *_command_pallete
     Mode _current_mode = Mode::Normal
+    // Guards against reopening the list while a suggestion is being inserted
+    bool _in_suggestions = false
+    // The suggestion list: open while typing a word, the editor keeps handling keys
+    bool _popup_open = false
+    bool _popup_touched = false
+    int _popup_selected = 0
+    int _popup_scroll = 0
+    CompletionResult _popup = CompletionResult()
+    vector<UndoStep> _undo_history = {}
+    vector<UndoStep> _redo_history = {}
+    // The text as of the last recorded edit, to diff the next one against
+    vector<string> _shadow = {}
+    Vector _pending_cursor = Vector(0,0)
+    // >0 while text_editing runs; edits nested in it belong to the same undo step
+    int _edit_depth = 0
+    // Files opened earlier in this editor, so switching back doesn't re-read them from disk
+    vector<StashedBuffer> _stashed = {}
+    // The text when it was last read or written, and the file as read then: tells
+    // "edited here" (text != _clean_text) apart from "changed on disk" (file != _disk_seen)
+    vector<string> _clean_text = {}
+    vector<string> _disk_seen = {}
     Editor string path, vector<string> *shared_buffer, IContainer *status_line, CommandPallete *command_pallete =>
         _origin = new VerticalLayout(Fill::FlexCustom)
         _highlighter = Some(new Highlighter(path))
@@ -36,9 +83,16 @@ class Editor => IContent
         _origin->add(_header)
         _origin->add(_base)
         _shared_buffer = shared_buffer
+        Completion::add_buffer(&_text, &_path)
         open(path)
     ;
-    fn json_path => string doremi $"{_path}.json"
+    // Undo history lives in memory. (It used to be <file>.json, which opening a file deleted,
+    // whatever that file really was)
+    fn clear_history =>
+        _undo_history.clear()
+        _redo_history.clear()
+        _shadow = _text.as_vec()
+    ;
 pub 
     fn path => string doremi _path
     fn Offset => Vector doremi _origin->Offset()
@@ -48,13 +102,16 @@ pub
         select h from _highlighter do delete(h)
         _highlighter = Some(new Highlighter($"temp.{syntax}"))
     ;
+    // Shows `path` in this editor. The file being left is kept in memory with its unsaved edits
+    // and undo history, and a file shown before comes back the same way instead of being re-read.
+    // Opening the file already shown only moves the cursor
     fn open string path, int found_at_line = 0, bool is_navigate = false =>
-        remove(json_path())
-        if _path != path
+        if !same_file(_path, path)
             if _position_in_documents.len() > 0 && !is_navigate
                 let pos_vec = _position_in_documents.as_vec_ptr()
                 pos_vec->at(_position_in_history) = _selector.y + 1
             ;
+            stash_current()
             _offset = Vector(0,0)
             _selector = Vector(0,0)
             _selections.clear()
@@ -65,10 +122,30 @@ pub
             ;
             _highlighter = Some(new Highlighter(path))
             _header->SetLabel($"| {_path}")
-            remove(json_path())
+            if !restore_stashed(path)
+                _text = readlines(_path)
+                clear_history()
+                mark_clean()
+            ;
         ;
-        _text = readlines(_path)
+        elif _text.size() == 0
+            _text = readlines(_path)
+            clear_history()
+            mark_clean()
+        ;
+        elif !has_unsaved_edits()
+            // Same file without unsaved edits: pick up changes made on disk meanwhile
+            let on_disk = readlines(_path)
+            if on_disk != _disk_seen
+                _text = List<string>(on_disk)
+                clear_history()
+                mark_clean()
+                _selections.clear()
+                _selector = Vector(0, min(_selector.y, max((int)on_disk.size() - 1, 0)))
+            ;
+        ;
         _content->SetContent(_text)
+        Completion::refresh(_path)
         move_to(found_at_line)
         center_on_cursor()
         if !is_navigate && _path != ""
@@ -89,7 +166,8 @@ pub
     ;
     fn close => Editor*
         set_active(false)
-        remove(json_path())
+        Completion::remove_buffer(&_text)
+        clear_history()
         delete(_header)
         delete(_lines)
         delete(_content)    
@@ -143,8 +221,10 @@ pub
         _status_line->draw()
 
         //Lines
+        // Only the rows that fit are built: these used to cover the whole file on every draw
+        int rows = _content->Size().y
         let vec = List<string>()
-        for i until _text.size()
+        for i until min((int)_text.size(), rows)
             let num = i + 1 + internal_offset.y
             if _num_diff && num != _selector.y + 1 do num = abs(_selector.y - num + 1)
             if num > _text.size() do continue
@@ -154,19 +234,25 @@ pub
         _lines->draw()
 
         //Content
-        > is_within internal_offset (string text, int i) doremi i >= internal_offset.y
-        > catch_text internal_offset (string text) doremi internal_offset.x >= text.size() ? "" : text.substr(internal_offset.x)
-        let buf = linq::take(_text).where_with_iterator(is_within).operate_async(catch_text).as_list()
+        let buf = List<string>()
+        for i until rows
+            int index = internal_offset.y + i
+            if index >= _text.size() do break
+            let line = _text.at(index)
+            buf.add(internal_offset.x >= line.size() ? "" : line.substr(internal_offset.x))
+        ;
 
         _content->SetContent(buf)
         _content->draw()
         select highlighter from _highlighter
             highlighter->highlight(_content)
+            highlighter->highlight_regions(_content, _text.as_vec_ptr(), internal_offset)
             highlighter->highlight(_status_line, true, -2)
             if _check_errors do highlighter->error_check(_content, _path, _text, internal_offset)
         ;
 
         mark_selections(is_current, internal_offset)
+        if is_current && _popup_open && _current_mode == Mode::Insert do draw_suggestions()
     ;
     fn mark_selections bool is_current, Vector internal_offset =>
         if !is_current do return
@@ -188,15 +274,90 @@ pub
         ;
         return String(content).strip_end()
     ;
-    fn has_changes => bool
-        if _path == "" doremi false
-        if _text.len() == 0 doremi false
-        select content from read(_path)
-            return String(content).strip_end() != to_complete_str()
-        ;
-        return true
+    // The same file however its path is spelled (`./a.ha`, `a.ha`, `src/../a.ha`)
+    fn same_file string a, string b => bool
+        if a == b doremi true
+        if a == "" || b == "" doremi false
+        return CodeParse::canonical(a) == CodeParse::canonical(b)
     ;
-    fn write_content => do write(to_complete_str() + "\n", _path)
+    fn mark_clean =>
+        _clean_text = _text.as_vec()
+        _disk_seen = readlines(_path)
+    ;
+    fn has_unsaved_edits => bool doremi _text.as_vec() != _clean_text
+    // A one-line message at the bottom of the screen, until a key is pressed
+    fn notify string message =>
+        Ncurses::col(1)
+        Ncurses::add(LINES-1, 0, message)
+        Ncurses::col(1,false)
+        Ncurses::key()
+    ;
+    fn stash_current =>
+        if _path == "" do return
+        for i until _stashed.size()
+            if same_file(_stashed[i].path, _path) dobr _stashed.erase(_stashed.begin() + i)
+        ;
+        checkpoint()
+        let stash = StashedBuffer()
+        stash.path = _path
+        stash.text = _text.as_vec()
+        stash.shadow = _shadow
+        stash.undo = _undo_history
+        stash.redo = _redo_history
+        stash.selector = _selector
+        stash.offset = _offset
+        stash.dirty = has_unsaved_edits()
+        stash.clean_text = _clean_text
+        stash.disk_seen = _disk_seen
+        _stashed.push_back(stash)
+    ;
+    fn restore_stashed string path => bool
+        for i until _stashed.size()
+            if !same_file(_stashed[i].path, path) do continue
+            let stash = _stashed[i]
+            _stashed.erase(_stashed.begin() + i)
+            let on_disk = readlines(path)
+            _clean_text = stash.clean_text
+            _disk_seen = stash.disk_seen
+            // Without unsaved edits, a file changed on disk meanwhile is read again (cursor kept)
+            if !stash.dirty
+                if on_disk != stash.disk_seen
+                    _text = List<string>(on_disk)
+                    clear_history()
+                    mark_clean()
+                    _selector = Vector(0, min(stash.selector.y, max((int)on_disk.size() - 1, 0)))
+                    _offset = stash.offset
+                    return true
+                ;
+            ;
+            _text = List<string>(stash.text)
+            _shadow = stash.shadow
+            _undo_history = stash.undo
+            _redo_history = stash.redo
+            _selector = stash.selector
+            _offset = stash.offset
+            // Unsaved edits win, but say so when the file changed on disk since it was left
+            if stash.dirty && on_disk != stash.disk_seen
+                notify($"{path} changed on disk since you left it; your unsaved edits are shown and :w will overwrite it")
+            ;
+            return true
+        ;
+        return false
+    ;
+    // Files kept in this editor (not the one shown) with edits that were never written
+    fn unsaved_stashed => vector<string>
+        vector<string> paths = {}
+        foreach stash in _stashed
+            if stash.dirty do paths.push_back(stash.path)
+        ;
+        return paths
+    ;
+    // Edits made here and not written (a file only changed on disk doesn't count)
+    fn has_changes => bool doremi _path != "" && has_unsaved_edits()
+    fn write_content =>
+        write(to_complete_str() + "\n", _path)
+        mark_clean()
+    ;
     fn sort_selections => do sort(_selections.begin(), _selections.end(), &selection_comparer)
     fn sort_selections_rev => do sort(_selections.begin(), _selections.end(), &selection_comparer_rev)
     fn add_selector bool is_word = false =>
@@ -237,6 +398,7 @@ pub
     fn text_editing TextEdit te, Option<string> text_opt, bool is_multi =>
         if _text.size() == 0 do _text.add("")
         content_change(te)
+        _edit_depth++
         List<Vector*> selections = List<Vector*>({&_selector})
         let text = ""
         select t from text_opt do text = t
@@ -254,7 +416,6 @@ pub
             break
         case TextEdit::Insert
             foreach s in selections do insert_text(text, s)
-            get_suggestions(text, &_selector)
             break
         case TextEdit::InsertNl
             sort(selections.begin(), selections.end(), &selection_comparer_rev_ptr)
@@ -295,6 +456,10 @@ pub
             break
         default do break
         ;
+        _edit_depth--
+        if _edit_depth == 0 do checkpoint()
+        // After the step is recorded, so each key typed in the popup is its own step
+        if te == TextEdit::Insert do get_suggestions(text, &_selector)
     ;
     fn find bool is_reverse = false, bool should_move = true => string
         if _text.size() == 0 doremi ""
@@ -418,105 +583,169 @@ pub
         pos->y++
         pos->x = 0
     ;
+    // Opens or refreshes the suggestion list after typing a word character, `.`, `->` or `::`
     fn get_suggestions string text, Vector *pos, bool suggestions = true =>
-        if !suggestions || text == " " || pos != &_selector || text.size() > 1 do return
-        let suggestion = find(false, false)
-        if suggestion.size() == 0 do return
-        foreach ch in suggestion
-            if !isalpha(ch) && ch != '_' do return
+        if _in_suggestions || !suggestions || pos != &_selector || text.size() != 1 do return
+        let ch = text[0]
+        let line = _selector.y < _text.size() ? _text.at(_selector.y) : ""
+        let before = _selector.x >= 2 && _selector.x <= line.size() ? line[_selector.x - 2] : ' '
+        let is_member = ch == '.' || (ch == '>' && before == '-') || (ch == ':' && before == ':')
+        if !Completion::is_word_char(ch) && !is_member do return
+        _popup_touched = true
+        refresh_suggestions()
+    ;
+    fn refresh_suggestions =>
+        vector<string> keywords = {}
+        select highlighter from _highlighter do keywords = highlighter->wordlist()
+        _popup = Completion::complete(&_text, _path, _selector.y, _selector.x, keywords)
+        _popup_open = _popup.matches.size() > 0
+        _popup_selected = 0
+        _popup_scroll = 0
+    ;
+    fn close_suggestions =>
+        _popup_open = false
+        _popup = CompletionResult()
+    ;
+    fn accept_suggestion string prefix, string word =>
+        _in_suggestions = true
+        if String(word).starts_with(prefix) do text_editing(TextEdit::Insert, word.substr(prefix.size()))
+        else
+            for i until prefix.size() do text_editing(TextEdit::RemoveChar)
+            text_editing(TextEdit::Insert, word)
         ;
-        let reg = regex($"(^|\\W)({suggestion}[\\w_]*)")
+        _in_suggestions = false
+    ;
+    fn accept_selected =>
+        let word = _popup.matches[min(_popup_selected, (int)_popup.matches.size() - 1)].word
+        let prefix = _popup.prefix
+        close_suggestions()
+        accept_suggestion(prefix, word)
+    ;
+    // Keys the open suggestion list uses: Tab/Enter accept, Up/Down (Ctrl-P/Ctrl-N) and PgUp/PgDn select,
+    // Shift-Tab closes. Everything else goes to the editor as usual
+    fn suggestion_key int key => bool
+        int total = _popup.matches.size()
+        if total == 0 doremi false
+        int page = max(_content->Size().y / 2, 1)
+        switch key
+        case KEY_BTAB
+            close_suggestions()
+            return true
+        case '\t'
+        case '\n'
+            accept_selected()
+            return true
+        case KEY_UP
+        case 16
+            _popup_selected = _popup_selected == 0 ? total - 1 : _popup_selected - 1
+            return true
+        case KEY_DOWN
+        case 14
+            _popup_selected = _popup_selected + 1 >= total ? 0 : _popup_selected + 1
+            return true
+        case KEY_PPAGE
+            _popup_selected = max(_popup_selected - page, 0)
+            return true
+        case KEY_NPAGE
+            _popup_selected = min(_popup_selected + page, total - 1)
+            return true
+        ;
+        return false
+    ;
+    // Drawn over the editor while it is open (part of draw, so it is always up to date)
+    fn draw_suggestions =>
+        let prefix = _popup.prefix
+        let found = _popup.matches
+        int total = found.size()
+        if total == 0 do return
         let offset = _content->Offset()
+        let size = _content->Size()
         let internal_offset = get_internal_offset()
-        let y = _selector.y - internal_offset.y
-        let x = offset.x + _selector.x - internal_offset.x
-        let width = 0
-        vector<string> unique_matches = {}
-        select highlighter from _highlighter
-            let wordlist = highlighter->wordlist()
-            foreach word in wordlist
-                let stringified = String(word)
-                if !stringified.starts_with(suggestion) do continue
-                if word == suggestion do continue
-                unique_matches.push_back(stringified.to_string())
-                if stringified.len() > width do width = stringified.len()
-            ;
+        int cy = _selector.y - internal_offset.y
+        int cx = _selector.x - internal_offset.x - prefix.size()
+        int selected = min(_popup_selected, total - 1)
+
+        // Below the line when there's room, otherwise above
+        int space_below = size.y - 1 - cy - 2
+        int space_above = cy - 2
+        let below = space_below >= min(total, 8) || space_below >= space_above
+        int visible = max(min(total, below ? space_below : space_above), 1)
+        if selected < _popup_scroll do _popup_scroll = selected
+        if selected >= _popup_scroll + visible do _popup_scroll = selected - visible + 1
+        if _popup_scroll > total - visible do _popup_scroll = max(total - visible, 0)
+        int scroll = _popup_scroll
+        int top = below ? offset.y + cy + 1 : offset.y + cy - visible - 2
+
+        int word_width = 0
+        int detail_width = 0
+        for r until visible
+            if scroll + r >= total do break
+            word_width = max(word_width, (int)found[scroll + r].word.size())
+            detail_width = max(detail_width, (int)found[scroll + r].detail.size())
         ;
-        foreach line in _text
-            let matches = re(line, reg, 2)
-            foreach m in matches
-                if m.reg_match == suggestion do continue
-                let found_already = false
-                foreach um in unique_matches
-                    if um == m.reg_match do found_already = true
-                ;
-                if found_already do continue
-                unique_matches.push_back(m.reg_match)
-                if m.reg_match.size() > width do width = m.reg_match.size()
+        let count_label = $" {selected + 1}/{total} "
+        int inner = 2 + word_width + (detail_width > 0 ? 2 + detail_width : 0)
+        inner = max(inner, (int)count_label.size() + 2)
+        inner = min(inner, size.x - 2)
+        int left = offset.x + cx - 3
+        if left + inner + 1 >= offset.x + size.x do left = offset.x + size.x - inner - 2
+        left = max(left, offset.x)
+
+        let top_border = ""
+        let bottom_border = ""
+        for i until inner do top_border += "─"
+        for i until inner - (int)count_label.size() - 1 do bottom_border += "─"
+        Ncurses::add_col(top, left, $"┌{top_border}┐", 1)
+        Ncurses::add_col(top + visible + 1, left, $"└{bottom_border}{count_label}─┘", 1)
+        for r until visible
+            int index = scroll + r
+            int y = top + 1 + r
+            Ncurses::add_col(y, left, "│", 1)
+            Ncurses::add_col(y, left + inner + 1, "│", 1)
+            let line = ""
+            if index < total
+                let m = found[index]
+                line = string(1, m.kind) + " " + m.word
+                line += string(word_width - m.word.size(), ' ')
+                if m.detail.size() > 0 do line += $"  {m.detail}"
             ;
+            if line.size() > inner do line = line.substr(0, inner)
+            line += string(inner - line.size(), ' ')
+            let is_selected = index == selected
+            Ncurses::add_col(y, left + 1, line, is_selected ? 4 : 0)
+            if is_selected || index >= total do continue
+            Ncurses::mark_until(y, left + 1, 9, 1)
+            int detail_x = 2 + word_width + 2
+            if detail_x < inner do Ncurses::mark_until(y, left + 1 + detail_x, 7, inner - detail_x)
         ;
-        if unique_matches.size() == 0 do return
-        draw()
-        let selected = 0
-        let reverse = false
-        let space_below = _content->Size().y - 1 - y
-        if space_below <= y
-            space_below = y - 1
-            reverse = true
-        ;
-        let max_size = min(unique_matches.size(), space_below)
-        if x + width >= _content->Size().x + offset.x
-            width = _content->Size().x + offset.x - x - 1
-        ;
-        loop
-            let matching_index = 0
-            let positioned_y = reverse ? y - max_size : y
-            foreach um in unique_matches
-                if matching_index + 1 + positioned_y >= _content->Size().y do break
-                let y = offset.y + positioned_y + matching_index - reverse + 1
-                Ncurses::add_col(y, x - 1, "│", 1)
-                Ncurses::add_col(y, x + width, "│", 1)
-                Ncurses::col(selected == matching_index ? 4 : 0)
-                Ncurses::add_until(
-                    y, x, um,
-                    _content->Size().x + offset.x - 1,
-                    false)
-                for i until width - um.size()
-                    if x + um.size() + i >= _content->Size().x + offset.x do break
-                    Ncurses::add(y, x + um.size() + i, " ")
-                ;
-                Ncurses::col(selected == matching_index ? 4 : 0, false)
-                matching_index++
+        Ncurses::move_curs(offset + _selector - internal_offset)
+    ;
+    // Jumps to where the word under the cursor is defined (asks which when there are several)
+    fn go_to_definition =>
+        select f from LSP::pick_definition(Completion::definitions(&_text, _path, _selector.y, _selector.x))
+            // Within the same file only the cursor moves: opening would re-read it and drop unsaved edits
+            if CodeParse::canonical(f.file_name) == CodeParse::canonical(_path)
+                move_to(f.found_at_line)
+                center_on_cursor()
+                return
             ;
-            let box_str = ""
-            for i until width
-                box_str += "─"
-            ;
-            Ncurses::add_col(offset.y + positioned_y - reverse, x - 1, $"┌{box_str}┐", 1)
-            Ncurses::add_col(offset.y + positioned_y - reverse + matching_index + 1, x - 1, $"└{box_str}┘", 1)
-            let key = Ncurses::key()
-            switch key
-            case KEY_BTAB
-            case 27 do return
-            case '\t'
-            case '\n' dore text_editing(TextEdit::Insert, String(unique_matches[selected]).replace(suggestion, "", 1))
-            case KEY_UP dobr selected = max(selected - 1, 0)
-            case KEY_DOWN dobr selected = min(selected + 1, max_size - 1)
-            case KEY_LEFT dore move(Dir::Left)
-            case KEY_RIGHT dore move(Dir::Right)
-            case KEY_HOME dore move_home()
-            case KEY_END dore move(Dir::Right, 100000, false)
-            case KEY_PPAGE dobr selected = 0
-            case KEY_NPAGE dobr selected = max_size - 1
-            case '\b'
-            case 127
-            case KEY_BACKSPACE dore text_editing(TextEdit::RemoveChar)
-            default dore text_editing(TextEdit::Insert, string(1, key))
-            ;
+            open(f.file_name, f.found_at_line)
         ;
+    ;
+    // Terminal cursor shape (2 block, 5 bar), written directly instead of through a shell
+    fn set_cursor_shape int shape =>
+        raw printf("\033[%d q", shape); fflush(stdout);
     ;
     fn insert_text string text, Vector *pos, bool suggestions = true =>
         if _text.size() == 0 do _text.add(" ")
+        // Typing a closer right before the same closer steps over it (the auto-paired one)
+        if text.size() == 1 && (text[0] == ')' || text[0] == ']' || text[0] == '}' || text[0] == '>')
+            let line = _text.at(pos->y)
+            if pos->x < line.size() && line[pos->x] == text[0]
+                try_move(Vector(1, 0), pos)
+                return
+            ;
+        ;
         let output = match text[0]
             '(' => do "()"
             '<' => do "<>"
@@ -559,27 +788,43 @@ pub
         ;
     ;
     fn comment_toggle Vector *pos => do commenting(&_text, pos)
+    // Handles keys until one needs the rest of the UI (a command other than Nop).
+    // A loop rather than calling itself per key, so the stack stays flat while typing
     fn run Mode mode, bool internal_run = false => Command
         _current_mode = mode
-        if internal_run 
-            draw(6)
-            if _global_size.x != COLS || _global_size.y != LINES
-                _global_size = Vector(COLS,LINES)
-                return Command::Nop
+        loop
+            if internal_run 
+                draw(6)
+                if _global_size.x != COLS || _global_size.y != LINES
+                    _global_size = Vector(COLS,LINES)
+                    return Command::Nop
+                ;
             ;
-        ;
-        let cmd = Command::Nop
-        let key = Ncurses::key()
-        if key == KEY_F(1) doremi cmd = Command::Terminal
-        if !run_all(key)
-            switch _current_mode
-            case Mode::Normal dobr cmd = run_nor(key)
-            case Mode::Insert dobr cmd = run_ins(key)
-            case Mode::Visual dobr cmd = run_vis(key)
-            default do break
+            internal_run = true
+            let cmd = Command::Nop
+            let key = Ncurses::key()
+            if key == KEY_F(1)
+                close_suggestions()
+                return Command::Terminal
             ;
+            let popup_was_open = _popup_open && _current_mode == Mode::Insert
+            _popup_touched = false
+            if popup_was_open && suggestion_key(key) do continue
+            if !run_all(key)
+                switch _current_mode
+                case Mode::Normal dobr cmd = run_nor(key)
+                case Mode::Insert dobr cmd = run_ins(key)
+                case Mode::Visual dobr cmd = run_vis(key)
+                default do break
+                ;
+            ;
+            // The list follows typing and backspace, any other key closes it
+            if popup_was_open && !_popup_touched
+                if _current_mode == Mode::Insert && (key == 127 || key == '\b' || key == KEY_BACKSPACE) do refresh_suggestions()
+                else do close_suggestions()
+            ;
+            if cmd != Command::Nop doremi cmd
         ;
-        return cmd == Command::Nop ? run(_current_mode, true) : cmd
     ;
     extend => editor/[Replace, Search, ViewPort, Yank, Delete, Paste]
     extend => editor/[Space, Visual, Insert, Normal, Base, All, Templates]

@@ -1,6 +1,13 @@
  
 {
     "name": "go",
+    "regions": [
+        { "start": "//", "end": "" },
+        { "start": "/*", "end": "*/", "multiline": true, "color": 107, "dim": true },
+        { "start": "\"", "end": "\"", "escape": true },
+        { "start": "'", "end": "'", "escape": true },
+        { "start": "`", "end": "`", "multiline": true, "color": 3 }
+    ],
     "colors": [
         {
             "color": 100,
