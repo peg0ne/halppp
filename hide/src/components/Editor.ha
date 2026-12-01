@@ -591,8 +591,20 @@ pub
             ;
         ;
     ;
+    // Terminal cursor shape (2 block, 5 bar), written directly instead of through a shell
+    fn set_cursor_shape int shape =>
+        raw printf("\033[%d q", shape); fflush(stdout);
+    ;
     fn insert_text string text, Vector *pos, bool suggestions = true =>
         if _text.size() == 0 do _text.add(" ")
+        // Typing a closer right before the same closer steps over it (the auto-paired one)
+        if text.size() == 1 && (text[0] == ')' || text[0] == ']' || text[0] == '}' || text[0] == '>')
+            let line = _text.at(pos->y)
+            if pos->x < line.size() && line[pos->x] == text[0]
+                try_move(Vector(1, 0), pos)
+                return
+            ;
+        ;
         let output = match text[0]
             '(' => do "()"
             '<' => do "<>"

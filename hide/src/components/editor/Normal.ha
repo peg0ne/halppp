@@ -3,7 +3,7 @@ private fn run_nor int key => Command
     if cmd != Command::Nop doremi cmd
     > set_cursor_mode this (int value, bool is_mod = false)
         if (is_mod) do _modifier = String("")
-        system($"printf '\e[{value} q'")
+        set_cursor_shape(value)
         _current_mode = Mode::Insert
         draw(6)
         return Command::ModeInsert

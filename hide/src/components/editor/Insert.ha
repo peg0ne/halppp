@@ -1,8 +1,7 @@
 private fn run_ins int key => Command
-    int _ = 0
     switch key
     case 27
-        _ = system("printf '\e[2 q'")
+        set_cursor_shape(2)
         _current_mode = Mode::Normal 
         draw(6)
         return Command::ModeNormal

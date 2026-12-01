@@ -78,8 +78,8 @@ hide
 -   `SPACE + s` -> enter `File search` window
 -   `SPACE + S` -> enter `Content File search` window
 -   `SPACE + T` -> enter `Terminal` window
--   `j` -> move cursor up
--   `k` -> move cursor down
+-   `j` -> move cursor down
+-   `k` -> move cursor up
 -   `l` -> move cursor right
 -   `h` -> move cursor left
 -   `x` -> delete char under cursor
@@ -122,8 +122,8 @@ hide
 -   `SPACE + v` -> split vertical
 -   `SPACE + h` -> move to editor on the left
 -   `SPACE + l` -> move to editor on the right
--   `SPACE + j` -> move to editor above
--   `SPACE + k` -> move to editor below
+-   `SPACE + j` -> move to editor below
+-   `SPACE + k` -> move to editor above
 -   `SPACE + c` -> toggle comments
 -   `SPACE + p` -> opens command pallete
 -   `SPACE + ->` -> moves to next file opened

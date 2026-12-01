@@ -6,6 +6,8 @@ get => model
 
 fn main =>
     Ncurses::init()
+    // ncurses waits a full second after Esc for an escape sequence by default
+    set_escdelay(25)
     LGREP::init()
     let model = Model(argc, argv)
     loop

@@ -84,9 +84,9 @@ pub
         case ' '  dobr cmd = search()
         case 'f'  dobr cmd = toggle()
         case KEY_UP
-        case 'j'  dobr move(Dir::Up)
+        case 'k'  dobr move(Dir::Up)
         case KEY_DOWN
-        case 'k'  dobr move(Dir::Down)
+        case 'j'  dobr move(Dir::Down)
         case KEY_PPAGE dobr move(Dir::Up, _origin->Size().y)
         case KEY_NPAGE dobr move(Dir::Down, _origin->Size().y)
         case '\n' dobr cmd = choose()

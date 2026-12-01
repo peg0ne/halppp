@@ -63,9 +63,9 @@ pub
             switch Ncurses::key()
             case ' '  dobr search(false, None<int>())
             case KEY_UP
-            case 'j'  dobr move(Dir::Up)
+            case 'k'  dobr move(Dir::Up)
             case KEY_DOWN
-            case 'k'  dobr move(Dir::Down)
+            case 'j'  dobr move(Dir::Down)
             case KEY_PPAGE dobr move(Dir::Up, _origin->Size().y)
             case KEY_NPAGE dobr move(Dir::Down, _origin->Size().y)
             case '\n' doremi _options.try_get_value(option_key)
