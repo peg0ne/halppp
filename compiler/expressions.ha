@@ -1,8 +1,33 @@
 fn expression_construct Compiler *compiler_t, AstToken first => Expression doremi expression_construct(compiler_t, first, false)
+// Remembers where the expression starts, so g++ errors point at the .ha line (see expr_to_cpp)
 fn expression_construct Compiler *compiler_t, AstToken first, bool is_match => Expression
+    let line = compiler_t->current_line + 1
+    let expr = expression_construct_at(compiler_t, first, is_match)
+    if compiler_t->source_file.size() > 0 && line > 0
+        expr.src_line = line
+        expr.src_file = compiler_t->source_file
+    ;
+    return expr
+;
+fn expression_construct_at Compiler *compiler_t, AstToken first, bool is_match => Expression
     let doing = ""
     let expression = ""
     if first.token == Token::Raw doremi Expression(first.name, true)
+    // `if x do for ...`: a plain do followed by a statement builds that statement
+    if first.token == Token::Do
+        let peeked = compiler_t->peek().value_or(AstToken("\n"))
+        if any(peeked.token, {Token::For, Token::Foreach, Token::Condition, Token::Switch, Token::Select, Token::Match})
+            let statement = next_or_exit(compiler_t, "[Expression] Expected statement after do")
+            switch statement.token
+                case Token::Foreach
+                case Token::For doremi for_construct(compiler_t, statement.token == Token::Foreach)
+                case Token::Condition doremi condition_construct(compiler_t, statement.name)
+                case Token::Switch doremi switch_construct(compiler_t)
+                case Token::Select doremi select_construct(compiler_t)
+                default doremi match_construct(compiler_t)
+            ;
+        ;
+    ;
     if first.token == Token::Let doremi get_let_expr(compiler_t)
     if first.token == Token::MoreThan doremi get_lambda_expr(compiler_t)
     if first.token == Token::Id && try_get(compiler_t, Token::Equals)
@@ -13,6 +38,11 @@ fn expression_construct Compiler *compiler_t, AstToken first, bool is_match => E
             next_or_exit(compiler_t, "[Expression] Expected match")
             return match_construct(compiler_t, Some(first.name), false)
         ;
+    ;
+    elif first.token == Token::Return && try_get(compiler_t, Token::Match)
+        // return match x ... : every arm returns its last line
+        next_or_exit(compiler_t, "[Expression] Expected match")
+        return match_construct(compiler_t, None<string>(), false, true)
     ;
     else
         switch first.token
