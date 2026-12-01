@@ -1,3 +1,4 @@
+get => GitIgnore
 class LGREP
     static bool is_content_search
     static int key
@@ -77,18 +78,27 @@ class LGREP
             ;
         ;
     ;
-    static fn lgrep_while const vector<string>* dirs, const int current, vector<string>* fs, const string start_dir, int depth =>
+    // `rel` is start_dir relative to the folder the .gitignore rules came from ("" at that folder)
+    static fn join_rel string rel, string name => string doremi rel.size() == 0 ? name : $"{rel}/{name}"
+    static fn lgrep_while const vector<string>* dirs, const int current, vector<string>* fs, const string start_dir, int depth, const vector<IgnoreRule>* rules, string rel =>
         let dir = dirs->at(current-1)
-        if dir =|= "." : ".." : ".git" : ".cargo" : ".android" : ".cache" : ".config" : ".electron_build_tools" : ".java" : ".npm" : ".gradle" : ".icons" : ".local" : ".steam" : ".mozilla" : ".prefix" : ".var" : ".vscode" : ".wine" : ".vpython-root" : "Android" : ".godot" : ".nv" : "PackageCache" : "android-studio" : "OpenRGB" : "node_modules" : ".dotnet" : ".rustup" : "CachedNodeOutput" do return
+        if dir =|= "." : ".." : ".git" do return
+        if GitIgnore::is_ignored(rules, join_rel(rel, dir), true) do return
+        // Without a .gitignore (e.g. searching from $HOME), skip folders that are rarely wanted
+        if rules->size() == 0
+            if dir =|= "." : ".." : ".git" : ".cargo" : ".android" : ".cache" : ".config" : ".electron_build_tools" : ".java" : ".npm" : ".gradle" : ".icons" : ".local" : ".steam" : ".mozilla" : ".prefix" : ".var" : ".vscode" : ".wine" : ".vpython-root" : "Android" : ".godot" : ".nv" : "PackageCache" : "android-studio" : "OpenRGB" : "node_modules" : ".dotnet" : ".rustup" : "CachedNodeOutput" do return
+        ;
         if String(dir).ends_with("/.") do return
         if String(dir).ends_with("/..") do return
-        if String(start_dir).contains("Code/User") do return
-        if String(start_dir).contains("Code/CachedData") do return
-        if String(start_dir).contains("Code/Work") do return
-        if String(start_dir).contains("Code/Service") do return
-        if String(start_dir).contains("Library/Artifacts") do return
-        if String(start_dir).contains("Library/ScriptAssemblies") do return
-        let new_files = lgrep($"{start_dir}/{dir}", depth + 1)
+        if rules->size() == 0
+            if String(start_dir).contains("Code/User") do return
+            if String(start_dir).contains("Code/CachedData") do return
+            if String(start_dir).contains("Code/Work") do return
+            if String(start_dir).contains("Code/Service") do return
+            if String(start_dir).contains("Library/Artifacts") do return
+            if String(start_dir).contains("Library/ScriptAssemblies") do return
+        ;
+        let new_files = lgrep_walk($"{start_dir}/{dir}", depth + 1, rules, join_rel(rel, dir))
         foreach f in new_files
             let f_str = String(f)
             if !LGREP::is_valid_suffix(f_str) do continue
@@ -166,15 +176,16 @@ class LGREP
     ;
     static fn lgrep_internal int depth, string start_dir =>
         files = {}
-        let fs = list_reg_files(start_dir)
-        let filtered_files = map<string>(fs)
-            .where(x => LGREP::is_valid_suffix(x))
-            .where(x => !LGREP::is_binary(x))
-        files = filtered_files
+        let rules = GitIgnore::load(start_dir)
+        foreach f in list_reg_files(start_dir)
+            if !LGREP::is_valid_suffix(f) || LGREP::is_binary(f) do continue
+            if GitIgnore::is_ignored(&rules, f, false) do continue
+            files.push_back(f)
+        ;
         if depth >= 5 do return
         let dirs = list_dirs(start_dir)
         let current = 0
-        while (current++) < dirs.size() do LGREP::lgrep_while(&dirs, current, &files, start_dir, depth)
+        while (current++) < dirs.size() do LGREP::lgrep_while(&dirs, current, &files, start_dir, depth, &rules, "")
     ;
     static fn align_cursor =>
         if buffer.size() == 0
@@ -259,12 +270,20 @@ pub
         left.add(&content)
     ;
     static fn lgrep => vector<string> doremi lgrep(".", 0)
+    // Files under start_dir (relative to it), skipping what its .gitignore ignores
     static fn lgrep string start_dir, int depth => vector<string>
-        let fs = list_reg_files(start_dir)
+        let rules = GitIgnore::load(start_dir)
+        return lgrep_walk(start_dir, depth, &rules, "")
+    ;
+    static fn lgrep_walk string start_dir, int depth, const vector<IgnoreRule>* rules, string rel => vector<string>
+        vector<string> fs = {}
+        foreach f in list_reg_files(start_dir)
+            if !GitIgnore::is_ignored(rules, join_rel(rel, f), false) do fs.push_back(f)
+        ;
         if depth >= 5 doremi fs
         let dirs = list_dirs(start_dir)
         let current = 0
-        while (current++) < dirs.size() do LGREP::lgrep_while(&dirs, current, &fs, start_dir, depth)
+        while (current++) < dirs.size() do LGREP::lgrep_while(&dirs, current, &fs, start_dir, depth, rules, rel)
         return fs
     ;
 

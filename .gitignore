@@ -7,3 +7,4 @@ tests/*.cpp
 vibe/
 .halppp-cache/
 hide/tests/completion_test
+hide/tests/gitignore_test

@@ -75,7 +75,7 @@ hide
 -   `a` -> enter `Insert` mode and jump one forward
 -   `v` -> enter `Visual` mode (Still in works)
 -   `SPACE + f` -> enter `FileEx` mode
--   `SPACE + s` -> enter `File search` window
+-   `SPACE + s` -> enter `File search` window (files ignored by the project's `.gitignore` are left out; without a `.gitignore` a built-in list of folders is skipped)
 -   `SPACE + S` -> enter `Content File search` window
 -   `SPACE + T` -> enter `Terminal` window
 -   `j` -> move cursor down
