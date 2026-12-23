@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Starts from the Rust compiler, so this fails if compiler/*.ha uses
       # something the bootstrap compiler in src/ doesn't understand
       - name: Bootstrap the compiler
