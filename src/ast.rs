@@ -187,18 +187,41 @@ fn get_concat(peekable: &mut Peekable<Chars>) -> String {
     peekable.next();
     let mut concat = String::from("\"");
     let mut escaped = false;
+    let mut depth = 0;
     loop {
-        let c_opt = peekable.next();
-        if c_opt.is_none() {
-            return concat;
+        let c = match peekable.next() {
+            None => return concat,
+            Some(c) => c,
+        };
+        // Inside {}: copy the expression as is, so its own strings don't end this one
+        if depth > 0 {
+            match c {
+                '"' | '\'' => {
+                    concat += collect_string(peekable, c).as_str();
+                    continue;
+                }
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                concat += ") + \"";
+            } else {
+                concat.push(c);
+            }
+            continue;
         }
-        let c = c_opt.unwrap();
+        // {{ and }} are a literal brace, as in C#
+        if (c == '{' || c == '}') && !escaped && peekable.peek() == Some(&c) {
+            peekable.next();
+            concat.push(c);
+            continue;
+        }
         if c == '{' && !escaped {
-            concat += "\" + to_string("
-        } else if c == '}' && !escaped {
-            concat += ") + \""
+            depth = 1;
+            concat += "\" + to_string(";
         } else {
-            concat += String::from(c).as_str()
+            concat.push(c);
         }
         if c == '"' && !escaped {
             return concat;
