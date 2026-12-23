@@ -1,0 +1,22 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # Starts from the Rust compiler, so this fails if compiler/*.ha uses
+      # something the bootstrap compiler in src/ doesn't understand
+      - name: Bootstrap the compiler
+        run: ./compiler/rebuild.sh
+      - name: Run the tests
+        run: ./tests/run.sh
+      - name: Build hamble
+        working-directory: hamble
+        run: ../compiler/main main.ha -r
