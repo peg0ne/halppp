@@ -6,25 +6,35 @@ struct MapOperator
     MapOperator => do return
     fn to_ha int order, string operate_on => string
         let map_op_str = $"> {get_lambda_name(order)} = ()\n"
-        map_op_str += $"let {obj_name}_as_opt = {operate_on}"
-        map_op_str += order > 0 ? "()\n" : "\n"
-        map_op_str += $"let {obj_name} = {obj_name}_as_opt"
-        map_op_str += order > 0 ? ".value_unsafe()\n" : "\n"
-        map_op_str += $"return "
-        if order > 0 do map_op_str += $"{obj_name}_as_opt.is_some()"
+        if order == 0
+            map_op_str += $"let {obj_name} = {operate_on}\n"
+            switch operator_type
+                case Token::Where dobr map_op_str += where_to_ha()
+                case Token::Select dobr map_op_str += $"return Some({expression})\n"
+            ;
+            return map_op_str + "\n;\n"
+        ;
+        // The item is None when an earlier where dropped it, the expression must not run then
+        let opt = $"{obj_name}_as_opt"
+        map_op_str += $"let {opt} = {operate_on}()\n"
         switch operator_type
-            case Token::Where 
-                if order > 0 do map_op_str += " && "
-                map_op_str += $"{expression} ? Some({obj_name}) : None({obj_name})\n"
+            case Token::Where
+                map_op_str += $"if {opt}.is_none() do return {opt}\n"
+                map_op_str += $"let {obj_name} = {opt}.value_unsafe()\n"
+                map_op_str += where_to_ha()
                 break
             case Token::Select
-                if order > 0 do map_op_str += $" ? Some({expression}) : None({expression})\n"
-                else do map_op_str += $"Some({expression})\n"
+                // decltype gives the type of the result without running the expression
+                let select_fn = $"{obj_name}_select"
+                let call = $"{select_fn}({opt}.value_unsafe())"
+                map_op_str += $"> {select_fn} = (auto {obj_name}) doremi Some({expression})\n"
+                map_op_str += $"if {opt}.is_none() do return decltype({call})()\n"
+                map_op_str += $"return {call}\n"
                 break
         ;
-        map_op_str += "\n;\n"
-        return map_op_str
+        return map_op_str + "\n;\n"
     ;
+    fn where_to_ha => string doremi $"return {expression} ? Some({obj_name}) : None({obj_name})\n"
     fn get_lambda_name int order => string
         let lambda_name = $"{obj_name}_lambda_z"
         for i until order do lambda_name += "z"
