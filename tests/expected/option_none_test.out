@@ -1,0 +1,4 @@
+42
+7
+option_none_test.ha:9: value_unsafe() called on a None
+[exit 1]
