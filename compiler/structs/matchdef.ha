@@ -6,6 +6,16 @@ struct MatchLines
     ;
 ;
 
+// A match without _ whose result is used, and only has enum values as cases.
+// Checked when every file is parsed, the enum can be declared after the match
+struct EnumMatch
+    string enum_name = EMPTY
+    vector<string> values = {}
+    string place = EMPTY
+    bool is_let = false
+    EnumMatch => do return
+;
+
 struct MatchDef
     string matcher_expr = EMPTY
     vector<string> statments = {}
@@ -14,6 +24,8 @@ struct MatchDef
     bool is_let = false
     vector<string> operators = {}
     bool is_return = false
+    // Every value of an enum has a case, so there is no _ to fall back on
+    bool is_exhaustive = false
     MatchDef => do return
     MatchDef string matcher_expr, vector<string> statments, vector<MatchLines> lines, Option<string> id, bool is_let, vector<string> operators =>
         this->matcher_expr = matcher_expr
@@ -27,19 +39,35 @@ struct MatchDef
         let matcher = ""
         select returner from id
             if is_let
-                let default_statement = -1
+                let type_from = -1
                 foreach i, statment in statments
-                    if statment == "_" dobr default_statement = i
+                    if statment == "_" dobr type_from = i
                 ;
-                if default_statement == -1 do error("[Match] match let statement requires default statement!", "")
-                let l = lines[default_statement]
+                let has_default = type_from != -1
+                if !has_default
+                    // Without a _ the type comes from a case, a one-line one can't depend on its block
+                    type_from = 0
+                    foreach i, arm in lines
+                        if arm.lines.size() == 1 dobr type_from = i
+                    ;
+                ;
+                let l = lines[type_from]
                 let initial = l.lines[l.lines.size() - 1]
                 // auto would make a string literal a const char*, which the other arms can't assign to
                 let code = strip_line_directives(initial)
                 let first = code.find_first_not_of(" \t\n")
                 let is_literal = first != string::npos && code[first] == '"'
-                matcher += is_literal ? $"string {returner} = " : $"auto {returner} = "
-                matcher += initial
+                if has_default
+                    matcher += is_literal ? $"string {returner} = " : $"auto {returner} = "
+                    matcher += initial
+                ;
+                elif is_literal do matcher += $"string {returner}{LINE_END}"
+                else
+                    // decltype doesn't run the case
+                    let value = code.substr(0, code.find_last_not_of("; \t\n") + 1)
+                    matcher += $"std::decay_t<decltype({value})> {returner}"
+                    matcher += "{};\n"
+                ;
             ;
         ;
         matcher += "{"
@@ -62,6 +90,8 @@ struct MatchDef
             ;
             matcher += "}\n"
         ;
+        // Only a number that isn't any of the enum's values gets here
+        if is_exhaustive do matcher += "else { __builtin_abort(); }\n"
         matcher += "}\n"
         return matcher
     ;

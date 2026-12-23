@@ -41,6 +41,7 @@ fn main =>
     let paths = CompilerPath(get_file_path(argc, argv), fpfn.f_p, fpfn.f_n)
     let p = Program()
     let output = compile_main(paths, &p)
+    check_enum_matches(&p)
     // -t: only transpile, -s: build everything as one translation unit (no cache)
     if clap.has("-t") || clap.has("-s")
         write_program(output.content(), paths)
