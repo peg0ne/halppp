@@ -1,8 +1,13 @@
 get => ../lib/print
-inc => [vector, ctime]
+inc => [vector, ctime, type_traits]
 
 struct Pair<T>
     T a
+;
+
+struct Flag
+    bool on = false
+    Flag bool b => do on = b
 ;
 
 // A C style type is a field, not a struct inside of the class
@@ -12,6 +17,7 @@ pub
     struct tm first = {}
     struct tm* p = nullptr
     struct Pair<int> pair = {}
+    struct Flag flag = std::is_integral_v<int>
     extend => modules/ctypes
     fn day => int
         t.tm_mday = 7
@@ -26,4 +32,5 @@ fn main =>
     println(a.p == nullptr)
     println(a.pair.a)
     println(a.last_day())
+    println(a.flag.on)
 ;

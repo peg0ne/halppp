@@ -122,6 +122,8 @@ fn is_struct_definition Compiler *compiler_t => bool
     loop
         let token = compiler_t->ast.at(compiler_t->ast.index() + tokens).value_or(AstToken("\n"))
         if any(token.token, {Token::NewLine, Token::CoolArrow, Token::Eof}) do break
+        // A default value, which could also end in a >
+        if token.token == Token::Equals doremi false
         last = token
         tokens++
     ;
