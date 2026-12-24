@@ -43,8 +43,7 @@ struct MatchDef
                 foreach i, statment in statments
                     if statment == "_" dobr type_from = i
                 ;
-                let has_default = type_from != -1
-                if !has_default
+                if type_from == -1
                     // Without a _ the type comes from a case, a one-line one can't depend on its block
                     type_from = 0
                     foreach i, arm in lines
@@ -57,16 +56,10 @@ struct MatchDef
                 let code = strip_line_directives(initial)
                 let first = code.find_first_not_of(" \t\n")
                 let is_literal = first != string::npos && code[first] == '"'
-                if has_default
-                    matcher += is_literal ? $"string {returner} = " : $"auto {returner} = "
-                    matcher += initial
-                ;
-                elif is_literal do matcher += $"string {returner}{LINE_END}"
+                if is_literal do matcher += $"string {returner}{LINE_END}"
                 else
-                    // decltype doesn't run the case
-                    let value = code.substr(0, code.find_last_not_of("; \t\n") + 1)
-                    matcher += $"std::decay_t<decltype({value})> {returner}"
-                    matcher += "{};\n"
+                    matcher += $"auto {returner} = halppp_start_value([&]() "
+                    matcher += "{ return " + initial + "});\n"
                 ;
             ;
         ;
@@ -95,4 +88,15 @@ struct MatchDef
         matcher += "}\n"
         return matcher
     ;
+;
+
+// `let x = match` declares x before the cases run. An empty value gives it the right type
+// without running a case. Types that can't be empty have to start as the value of one
+fn match_helper => string
+    let h = "template <class F> auto halppp_start_value(F make) {\n"
+    h += "    using T = decltype(make());\n"
+    h += "    if constexpr (std::is_default_constructible_v<T>) return T{};\n"
+    h += "    else return make();\n"
+    h += "}\n"
+    return h
 ;
