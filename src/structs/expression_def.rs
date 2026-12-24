@@ -119,7 +119,8 @@ impl Expression {
             let line = self.line.as_ref().unwrap();
             if line.len() != 0 {
                 expression.push_str(line);
-                if !line.starts_with("case") {
+                // The exact labels switch makes, not a variable like cases
+                if !line.starts_with("case ") && line != "default:\n" {
                     expression.push_str(";");
                 }
             }
