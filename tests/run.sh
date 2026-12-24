@@ -7,6 +7,8 @@ cd "$(dirname "$0")" || exit 1
 HALPPP="${1:-../compiler/main}"
 case "$HALPPP" in /*) ;; *) HALPPP="$PWD/$HALPPP" ;; esac
 shift
+# g++ quotes names as 'x' in the C locale but with curly quotes in UTF-8 ones
+export LC_ALL=C
 export HALPPP_LIB="${HALPPP_LIB:-$PWD/../lib/}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

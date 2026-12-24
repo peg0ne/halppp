@@ -7,5 +7,6 @@ struct Program
     vector<Uses> usings = {}
     vector<string> gets = {}
     vector<Enum> enums = {}
+    vector<EnumMatch> enum_matches = {}
     Program => do return
 ;

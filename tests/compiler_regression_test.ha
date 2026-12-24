@@ -93,4 +93,17 @@ fn main =>
     println($"{greet()} {greet("bob")}")
     // {{ and }} are literal braces in interpolated strings
     println($"{{{six}}}")
+    // names that start with a switch keyword
+    let default_size = 1
+    default_size = 2
+    let cases = 1
+    cases += 2
+    switch default_size
+    case 2
+        default_size += cases
+        break
+    default
+        default_size = 0
+    ;
+    println($"{default_size} {cases}")
 ;
