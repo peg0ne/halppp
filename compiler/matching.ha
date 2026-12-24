@@ -194,7 +194,12 @@ fn check_enum_matches Program *program =>
         let missing = ""
         foreach e in program->enums
             if e.name != enum_match.enum_name do continue
-            is_known = true
+            // One shared value is enough here: the others are typos, which g++ explains better
+            foreach member in e.enums
+                foreach value in enum_match.values
+                    if value == member.name do is_known = true
+                ;
+            ;
             if !is_value_of(program, enum_match) do break
             foreach member in e.enums
                 let handled = false
