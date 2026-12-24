@@ -50,7 +50,7 @@ fn match_construct Compiler *compiler_t, Option<string> id, bool is_let, bool is
     if (id.is_some() || is_return) && !has_default_case(statments)
         let enum_match = enum_match_construct(statments, operators)
         let is_enum = enum_match.enum_name.size() > 0 && compiler_t->source_file.size() > 0
-        if is_let && !is_enum do error(needs_default(place), "")
+        if is_let && !is_enum do error(needs_default_error(place), "")
         if is_enum
             enum_match.place = place
             enum_match.is_let = is_let
@@ -120,7 +120,7 @@ fn match_lines Compiler *compiler_t => MatchLines
     return lines
 ;
 
-fn needs_default string place => string doremi $"[Match] {place}: the result is used, so it needs a _ case"
+fn needs_default_error string place => string doremi $"[Match] {place}: the result is used, so it needs a _ case"
 
 fn has_default_case vector<string> statments => bool
     foreach statment in statments
@@ -182,7 +182,7 @@ fn check_enum_matches Program *program =>
             ;
         ;
         // A::B that isn't one of our enums, like a constant from C++
-        if !is_known && enum_match.is_let do error(needs_default(enum_match.place), "")
+        if !is_known && enum_match.is_let do error(needs_default_error(enum_match.place), "")
         if missing.size() > 0 do error($"[Match] {enum_match.place}: missing {missing}, add it or a _ case", "")
     ;
 ;
