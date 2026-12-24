@@ -36,7 +36,7 @@ struct Compiler
             // One token can span lines
             foreach c in token.name
                 // Rows don't show indentation
-                if row == color && c == ' ' do continue
+                if c == '\r' || (row == color && c == ' ') do continue
                 if c != '\n' doco row += c
                 if token.token == Token::Raw do continue
                 result += recap_row(line, first, last, row)
@@ -45,7 +45,8 @@ struct Compiler
             ;
             if token.token == Token::NewLine do row = ""
             else do row += "\033[0m "
-            if token.token == Token::Eof do break
+            // The file ends with several, a single one is EOF from C
+            if token.token == Token::Eof && ast.at(index).value_or(token).token == Token::Eof do break
         ;
         return result + recap_row(line, first, last, row)
     ;
