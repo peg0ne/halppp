@@ -16,6 +16,7 @@ fn match_construct Compiler *compiler_t, Option<string> id, bool is_let, bool is
         matcher += x.name
     ;
     //Statements to match
+    skip_new_lines(compiler_t)
     loop
         let op = "=="
         let adv_token = Token::UNKNOWN
@@ -38,7 +39,7 @@ fn match_construct Compiler *compiler_t, Option<string> id, bool is_let, bool is
             statments.push_back(match_statements(compiler_t))
         ;
         internal.push_back(match_lines(compiler_t))
-        if try_get(compiler_t, Token::NewLine) do next_or_exit(compiler_t, "[Match] Missing new line")
+        skip_new_lines(compiler_t)
         if try_get(compiler_t, Token::SemiColon)
             next_or_exit(compiler_t, "[Match] Missing ; at the end")
             break
@@ -55,7 +56,7 @@ fn match_construct Compiler *compiler_t, Option<string> id, bool is_let, bool is
             enum_match.place = place
             enum_match.is_let = is_let
             compiler_t->program->enum_matches.push_back(enum_match)
-            match_def.is_exhaustive = is_let || compiler_t->has_enum(enum_match.enum_name)
+            if is_let || is_value_of(compiler_t->program, enum_match) do match_def.exhaustive_place = place
         ;
     ;
     return Expression(match_def)
@@ -120,6 +121,13 @@ fn match_lines Compiler *compiler_t => MatchLines
     return lines
 ;
 
+// Blank lines and comments between the cases
+fn skip_new_lines Compiler *compiler_t =>
+    while try_get(compiler_t, Token::NewLine)
+        next_or_exit(compiler_t, "[Match] Match is not closed")
+    ;
+;
+
 fn needs_default_error string place => string doremi $"[Match] {place}: the result is used, so it needs a _ case"
 
 fn has_default_case vector<string> statments => bool
@@ -164,6 +172,22 @@ fn enum_match_construct vector<string> statments, vector<string> operators => En
     return result
 ;
 
+// False for a C++ enum that only shares its name with one of ours
+fn is_value_of Program *program, EnumMatch enum_match => bool
+    foreach e in program->enums
+        if e.name != enum_match.enum_name do continue
+        foreach value in enum_match.values
+            let found = false
+            foreach member in e.enums
+                if value == member.name dobr found = true
+            ;
+            if !found doremi false
+        ;
+        return true
+    ;
+    return false
+;
+
 fn check_enum_matches Program *program =>
     foreach enum_match in program->enum_matches
         let is_known = false
@@ -171,6 +195,7 @@ fn check_enum_matches Program *program =>
         foreach e in program->enums
             if e.name != enum_match.enum_name do continue
             is_known = true
+            if !is_value_of(program, enum_match) do break
             foreach member in e.enums
                 let handled = false
                 foreach value in enum_match.values

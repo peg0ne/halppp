@@ -103,3 +103,5 @@ let name = match color
 With a case for every value no `_` is needed. Leaving it out means the build also stops when you add a value to the enum later and forget to handle it here. `=|= Color::Red : Color::Green` counts as a case for both values.
 
 A `let x = match` on anything else, like a number, always needs a `_`. A `match` whose result isn't used can leave values out.
+
+The type of `x` in `let x = match` comes from the `_` case, or without a `_` from the first case that is a single line. An enum variable can hold a number that isn't one of its values. Without a `_` to handle it, the program stops with an error.

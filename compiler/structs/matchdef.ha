@@ -24,8 +24,8 @@ struct MatchDef
     bool is_let = false
     vector<string> operators = {}
     bool is_return = false
-    // Every value of an enum has a case, so there is no _ to fall back on
-    bool is_exhaustive = false
+    // Set when every value of an enum has a case, so there is no _ to fall back on
+    string exhaustive_place = EMPTY
     MatchDef => do return
     MatchDef string matcher_expr, vector<string> statments, vector<MatchLines> lines, Option<string> id, bool is_let, vector<string> operators =>
         this->matcher_expr = matcher_expr
@@ -56,11 +56,14 @@ struct MatchDef
                 let code = strip_line_directives(initial)
                 let first = code.find_first_not_of(" \t\n")
                 let is_literal = first != string::npos && code[first] == '"'
-                if is_literal do matcher += $"string {returner}{LINE_END}"
-                else
-                    matcher += $"auto {returner} = halppp_start_value([&]() "
-                    matcher += "{ return " + initial + "});\n"
+                // Only the value matters here, not what `doco value` and the like do after it
+                foreach jump in vector<string>{";\ncontinue ", ";\nbreak ", ";\nreturn "}
+                    let at = initial.rfind(jump)
+                    if at != string::npos do initial = initial.substr(0, at) + ";\n"
                 ;
+                matcher += $"auto {returner} = halppp_start_value([&]() "
+                if is_literal do matcher += "-> string "
+                matcher += "{ return " + initial + "});\n"
             ;
         ;
         matcher += "{"
@@ -84,7 +87,10 @@ struct MatchDef
             matcher += "}\n"
         ;
         // Only a number that isn't any of the enum's values gets here
-        if is_exhaustive do matcher += "else { __builtin_abort(); }\n"
+        if exhaustive_place.size() > 0
+            let place = String(exhaustive_place).replace("\\", "/")
+            matcher += "else { halppp_no_case(\"" + place + "\"); }\n"
+        ;
         matcher += "}\n"
         return matcher
     ;
@@ -93,7 +99,12 @@ struct MatchDef
 // `let x = match` declares x before the cases run. An empty value gives it the right type
 // without running a case. Types that can't be empty have to start as the value of one
 fn match_helper => string
-    let h = "template <class F> auto halppp_start_value(F make) {\n"
+    let h = "#include <cstdio>\n#include <cstdlib>\n"
+    h += "[[noreturn]] inline void halppp_no_case(const char* place) {\n"
+    h += "    std::fprintf(stderr, \"[Match] %s: no case for this value\\n\", place);\n"
+    h += "    std::exit(1);\n"
+    h += "}\n"
+    h += "template <class F> auto halppp_start_value(F make) {\n"
     h += "    using T = decltype(make());\n"
     h += "    if constexpr (std::is_default_constructible_v<T>) return T{};\n"
     h += "    else return make();\n"

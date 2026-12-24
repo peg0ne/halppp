@@ -52,4 +52,12 @@ fn main =>
         _ => do 0.5
     ;
     println(half / 2)
+    // A _ that jumps only does so when it is the case that runs
+    foreach n in vector<int>{1, 2, 3}
+        let odd = match n % 2
+            1 => do n
+            _ => doco 0
+        ;
+        println($"odd {odd}")
+    ;
 ;

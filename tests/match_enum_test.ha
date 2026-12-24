@@ -62,4 +62,21 @@ fn main =>
         geometry::Kind::Square => do 4
     ;
     println(sides)
+    println(spaced(Color::Blue))
+;
+
+// Comments and blank lines don't count as cases
+fn spaced Color c => int
+    return match c
+
+        // first
+        Color::Red => do 1
+
+        // second
+        Color::Green => do 2
+
+
+        Color::Blue => do 3
+
+    ;
 ;
