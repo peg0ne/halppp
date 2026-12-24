@@ -156,6 +156,11 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
                         let msg = extra_semicolon_error(&extend_compiler, EMPTY, 0)
                         error(msg, extend_compiler.recap())
                     ;
+                    if end != Token::Eof
+                        let name = end == Token::Struct ? "struct" : "class"
+                        let msg = $"{extend_compiler.source_file}:{extend_compiler.current_line + 1}: `{name}` can't be inside of {class_def->id}, move it out of the extend file"
+                        error(msg, extend_compiler.recap())
+                    ;
                     continue
                 ;
                 c_err(ClassError::ExtendNotValid, extender, true, compiler_t->recap())
@@ -184,7 +189,7 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
             ;
             doco class_def->variables.push_back(vnb.variable)
         ;
-        elif any(next.token, {Token::Eof, Token::SemiColon, Token::Class}) doremi next.token
+        elif any(next.token, {Token::Eof, Token::SemiColon, Token::Class, Token::Struct}) doremi next.token
         switch next.token
         case Token::Private dobr variable_state = VariableState::Private
         case Token::Protected dobr variable_state = VariableState::Protected
