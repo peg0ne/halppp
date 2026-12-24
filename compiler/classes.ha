@@ -114,6 +114,23 @@ fn class_construct Compiler *compiler_t, bool is_struct, CompilerPath paths => C
     return class_def
 ;
 
+// After the word struct: true for `struct A`, `struct A<T>` and `struct A => B`,
+// false for a field with a C style type, like `struct tm t`
+fn is_struct_definition Compiler *compiler_t => bool
+    let tokens = 0
+    let last = AstToken()
+    loop
+        let token = compiler_t->ast.at(compiler_t->ast.index() + tokens).value_or(AstToken("\n"))
+        if any(token.token, {Token::NewLine, Token::CoolArrow, Token::Eof}) do break
+        // A default value, which could also end in a >
+        if token.token == Token::Equals doremi false
+        last = token
+        tokens++
+    ;
+    if tokens == 1 doremi last.token == Token::Id
+    return tokens > 1 && last.name.back() == '>'
+;
+
 // Returns the token that ended the declarations (Eof when the file ran out first)
 fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *class_def, CompilerPath paths => Token
     //Construct inner Class values
@@ -156,6 +173,11 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
                         let msg = extra_semicolon_error(&extend_compiler, EMPTY, 0)
                         error(msg, extend_compiler.recap())
                     ;
+                    if end != Token::Eof
+                        let name = end == Token::Struct ? "struct" : "class"
+                        let msg = $"{extend_compiler.source_file}:{extend_compiler.current_line + 1}: `{name}` can't be inside of {class_def->id}, move it out of the extend file"
+                        error(msg, extend_compiler.recap())
+                    ;
                     continue
                 ;
                 c_err(ClassError::ExtendNotValid, extender, true, compiler_t->recap())
@@ -185,6 +207,7 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
             doco class_def->variables.push_back(vnb.variable)
         ;
         elif any(next.token, {Token::Eof, Token::SemiColon, Token::Class}) doremi next.token
+        elif next.token == Token::Struct && is_struct_definition(compiler_t) doremi next.token
         switch next.token
         case Token::Private dobr variable_state = VariableState::Private
         case Token::Protected dobr variable_state = VariableState::Protected
