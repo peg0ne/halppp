@@ -34,10 +34,10 @@ struct Compiler
         let len = current_text.len()
         if len == 0 do current_text.add("\033[0m>> ")
         select peeked from ast.peek()
+            current_line += lines_in(peeked)
             if peeked.token == Token::NewLine
                 if !is_err && len > 3 do current_text.remove(0)
                 current_text.add("\033[0m>> ")
-                current_line++
             ;
             else
                 select last from current_text.last()
@@ -55,7 +55,21 @@ struct Compiler
         return ast.next()
     ;
     fn peek => Option<AstToken> doremi ast.peek()
-    fn prev => Option<AstToken> doremi ast.prev()
+    fn prev => Option<AstToken>
+        let previous = ast.prev()
+        select token from previous do current_line -= lines_in(token)
+        return previous
+    ;
+    // Calls and strings are one token, and can span lines. A raw line has its own NewLine after it
+    fn lines_in AstToken token => int
+        if token.token == Token::NewLine doremi 1
+        if token.token == Token::Raw doremi 0
+        let lines = 0
+        foreach c in token.name
+            if c == '\n' do lines++
+        ;
+        return lines
+    ;
     fn add Function function => do program->functions.push_back(function)
     fn add Class class_obj => do program->classes.push_back(class_obj)
     fn add Enum enum_def => do program->enums.push_back(enum_def)
