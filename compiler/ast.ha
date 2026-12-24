@@ -33,7 +33,11 @@ fn ast_create string content, int line_offset => vector<AstToken>
         ;
         // Identifiers may not contain numbers, e.g. `var1`
         if is_char_number_t(c) && id.size() > 0 && !is_str_tokens(id)
-            let line = current_line - line_offset
+            // Counted here, as strings, calls and raw lines can hold newlines too
+            let line = 1 - line_offset
+            for i until peekable.index()
+                if vec[i] == '\n' do line++
+            ;
             string digit(1, c)
             error($"[Lexer] Identifiers cannot contain numbers: {id}{digit}... (line {line})", "")
         ;

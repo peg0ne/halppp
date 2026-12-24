@@ -61,8 +61,10 @@ if [ ${#@} -eq 0 ]; then
             failed=$((failed + 1))
         else
             missing=0
+            # Without the colors, so `// expect:` can have the code shown under an error
+            sed "s/$(printf '\033')\[[0-9;]*m//g" "$WORK/build.log" > "$WORK/plain.log"
             while IFS= read -r expect; do
-                if ! grep -qF -- "$expect" "$WORK/build.log"; then
+                if ! grep -qF -- "$expect" "$WORK/plain.log"; then
                     echo "FAIL $name: output lacks: $expect"
                     missing=1
                 fi

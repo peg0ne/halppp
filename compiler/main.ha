@@ -91,7 +91,6 @@ fn compile CompilerPath paths, Program *p, bool is_main => CompileOutput
             error(msg, compiler_t.recap())
         ;
         if !next.is_base()
-            // Built first, recap moves on through the file
             let msg = outside_block_error(&compiler_t, next, last_block, last_closed)
             error(msg, compiler_t.recap())
         ;
