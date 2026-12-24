@@ -190,6 +190,8 @@ fn main =>
 ;
 
 //file A/hello.ha
+//methods here are private unless the file has its own pub
+pub
 fn hello => do println($"hello world {val}")
 ```
 
