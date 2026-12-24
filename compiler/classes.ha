@@ -149,6 +149,7 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
                 select content from read(paths.folder_path + extender + HA_SUFFIX)
                     let ast = ast_create(content)
                     let extend_compiler = Compiler(compiler_t->program, ast, 0)
+                    extend_compiler.source_file = paths.folder_path + extender + HA_SUFFIX
                     class_internal_declarations(&extend_compiler, is_struct, class_def, paths)
                     continue
                 ;
