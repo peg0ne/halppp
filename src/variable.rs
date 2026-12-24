@@ -21,9 +21,7 @@ pub fn construct_args(compiler: &mut Compiler, type_name: Option<String>) -> (Va
                 break;
             }
             Token::Equals => {
-                let (value, last) = get_default_arg(compiler);
-                variable.v_value = Some(value);
-                is_end = last;
+                variable.v_value = get_value(compiler, true);
                 break;
             },
             Token::Comma => break,
@@ -65,8 +63,6 @@ pub fn construct_args(compiler: &mut Compiler, type_name: Option<String>) -> (Va
             _ => {
                 if !variable.has_type() {
                     variable.v_type = next.name;
-                } else if variable.v_type == "const" {
-                    variable.v_type = format!("const {}", next.name);
                 } else if !variable.has_id() {
                     variable.id = next.name;
                 } else {
@@ -91,25 +87,6 @@ pub fn construct_args(compiler: &mut Compiler, type_name: Option<String>) -> (Va
         );
     }
     (variable, is_end)
-}
-
-// Default value of an argument, and if it was the last argument
-fn get_default_arg(compiler: &mut Compiler) -> (String, bool) {
-    let mut value = String::new();
-    let mut depth = 0;
-    loop {
-        let next = get_next_or_exit(compiler.next(), "[Variable]: Invalid default value");
-        match next.name.as_str() {
-            "(" | "{" | "[" => depth += 1,
-            ")" | "}" | "]" => depth -= 1,
-            _ => {}
-        }
-        match next.token {
-            Token::CoolArrow | Token::NewLine => return (value, true),
-            Token::Comma if depth == 0 => return (value, false),
-            _ => value.push_str(next.name.as_str()),
-        }
-    }
 }
 
 pub fn get_value(compiler: &mut Compiler, found_setter: bool) -> Option<String> {

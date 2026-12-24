@@ -73,7 +73,7 @@ fn compile_program CompilerPath paths, vector<string> arguments, bool is_release
     let base_cmd = cxx_compiler()
     // std::filesystem & friends need C++17; Apple clang defaults to an older standard
     base_cmd += " -std=c++17 "
-    base_cmd += is_release ? "-O3 " : "-Wall -DHALPPP_DEBUG "
+    base_cmd += is_release ? "-O3 " : "-Wall "
     base_cmd += $"{quote_path(paths.main_path_cpp)} -o {quote_path(paths.main_path_bin)}"
     for i until arguments.size() do base_cmd += $" {arguments.at(i)}"
     println("compiling: " + base_cmd)
@@ -213,7 +213,7 @@ fn compile_incremental CompilerPath paths, string header, vector<Unit> units, ve
     raw std::filesystem::create_directories(cache, ec);
     if ec do error($"Couldn't create build cache: {cache}\nExiting...", "")
     let base = cxx_compiler()
-    base += is_release ? " -std=c++17 -O3" : " -std=c++17 -Wall -DHALPPP_DEBUG"
+    base += is_release ? " -std=c++17 -O3" : " -std=c++17 -Wall"
     let compile_flags = base
     let link_args = ""
     let in_shell_chain = false

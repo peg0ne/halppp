@@ -1,6 +1,6 @@
 get => ../lib/[print, option]
 
-// Debug builds stop with the line of the call when value_unsafe() is used on a None
+// value_unsafe() on a None stops the program
 fn main =>
     let some = Some(42)
     println(some.value_unsafe())

@@ -74,7 +74,7 @@ everything, with the header precompiled once so that is about as fast as a full 
 
 | Flag | Effect |
 | --- | --- |
-| `-r` | release build (`-O3`), cached separately from debug builds. Without it `HALPPP_DEBUG` is defined, which turns on extra checks such as `value_unsafe()` on a `None` |
+| `-r` | release build (`-O3`), cached separately from debug builds |
 | `-t` | only transpile to a single `main.cpp`, don't compile |
 | `-s` | build the old way: one single C++ file, no cache (whole-program optimisation for releases) |
 
