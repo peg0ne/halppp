@@ -109,14 +109,25 @@ fn class_construct Compiler *compiler_t, bool is_struct, CompilerPath paths => C
     ;
     let end = class_internal_declarations(compiler_t, is_struct, &class_def, paths)
     if end == Token::Eof do unclosed_error(compiler_t, $"[Class] {class_def.id}", start_line)
+    if end != Token::SemiColon
+        let msg = nested_error(compiler_t, end, class_def.id)
+        error(msg + $". Move it out, or close {class_def.id} with a ; before it", compiler_t->recap())
+    ;
     class_validate(class_def, compiler_t)
     compiler_t->add(class_def)
     return class_def
 ;
 
-// After the word struct: true for `struct A`, `struct A<T>` and `struct A => B`,
+fn nested_error Compiler *compiler_t, Token token, string class_id => string
+    let name = "class"
+    if token == Token::Struct do name = "struct"
+    if token == Token::Enum do name = "enum"
+    return $"{compiler_t->source_file}:{compiler_t->current_line + 1}: `{name}` can't be inside of {class_id}"
+;
+
+// After the word struct or enum: true for `struct A`, `struct A<T>` and `struct A => B`,
 // false for a field with a C style type, like `struct tm t`
-fn is_struct_definition Compiler *compiler_t => bool
+fn is_definition Compiler *compiler_t => bool
     let tokens = 0
     let last = AstToken()
     loop
@@ -174,9 +185,8 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
                         error(msg, extend_compiler.recap())
                     ;
                     if end != Token::Eof
-                        let name = end == Token::Struct ? "struct" : "class"
-                        let msg = $"{extend_compiler.source_file}:{extend_compiler.current_line + 1}: `{name}` can't be inside of {class_def->id}, move it out of the extend file"
-                        error(msg, extend_compiler.recap())
+                        let msg = nested_error(&extend_compiler, end, class_def->id)
+                        error(msg + ", move it out of the extend file", extend_compiler.recap())
                     ;
                     continue
                 ;
@@ -207,7 +217,7 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
             doco class_def->variables.push_back(vnb.variable)
         ;
         elif any(next.token, {Token::Eof, Token::SemiColon, Token::Class}) doremi next.token
-        elif next.token == Token::Struct && is_struct_definition(compiler_t) doremi next.token
+        elif any(next.token, {Token::Struct, Token::Enum}) && is_definition(compiler_t) doremi next.token
         switch next.token
         case Token::Private dobr variable_state = VariableState::Private
         case Token::Protected dobr variable_state = VariableState::Protected
