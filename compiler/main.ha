@@ -59,6 +59,8 @@ fn compile CompilerPath paths, Program *p, bool is_main => CompileOutput
     let headers = ""
     let fnheaders = ""
     let is_named = false
+    let named_closed = false
+    string named_id = EMPTY
     // Incremental builds: header_output is shared by every unit, unit_output only
     // holds this file's function bodies so editing them rebuilds just this file
     let header_output = ""
@@ -84,12 +86,27 @@ fn compile CompilerPath paths, Program *p, bool is_main => CompileOutput
     int last_closed = 0
     loop
         let next = next_or_exit(&compiler_t, "Compiler failed to do unexpected EOF")
+        if named_closed && !next.is_nl() && none(next.token, {Token::SemiColon, Token::Eof})
+            let msg = after_named_error(&compiler_t, next, named_id, last_closed)
+            error(msg, compiler_t.recap())
+        ;
         if !next.is_base()
             // Built first, recap moves on through the file
             let msg = outside_block_error(&compiler_t, next, last_block, last_closed)
             error(msg, compiler_t.recap())
         ;
-        if next.is_terminator() do break
+        if next.token == Token::SemiColon
+            // The ; that closes `named => id`, it can also be left out
+            if is_named && !named_closed
+                named_closed = true
+                last_block = named_id
+                last_closed = closing_line(&compiler_t)
+                continue
+            ;
+            let msg = extra_semicolon_error(&compiler_t, last_block, last_closed)
+            error(msg, compiler_t.recap())
+        ;
+        if next.token == Token::Eof do break
         elif next.is_nl() do continue
         elif next.is_classy()
             let classdef = class_construct(&compiler_t, next.token == Token::Struct, paths)
@@ -111,6 +128,7 @@ fn compile CompilerPath paths, Program *p, bool is_main => CompileOutput
                 is_named = true
                 arrow_or_exit(&compiler_t, "[Named] missing => in declaration");
                 let id = id_or_exit(&compiler_t, "[Named] cannot create namespace without Id");
+                named_id = id
                 output += $"namespace {id}\n" + "{\n"
                 headers += $"namespace {id}\n" + "{\n"
                 // The namespace's own to_string (e.g. for its enums) would hide the global ones
@@ -237,4 +255,15 @@ fn outside_block_error Compiler *compiler_t, AstToken token, string last_block, 
     let msg = $"{compiler_t->source_file}:{compiler_t->current_line + 1}: `{token.name}` can't be outside of a function or class"
     if last_closed == 0 doremi msg
     return msg + $". `{last_block}` was closed on line {last_closed}, if this belongs in it there is a ; too many before it"
+;
+
+fn extra_semicolon_error Compiler *compiler_t, string last_block, int last_closed => string
+    let msg = $"{compiler_t->source_file}:{compiler_t->current_line + 1}: extra ;, there is no open block to close"
+    if last_closed == 0 doremi msg
+    return msg + $". `{last_block}` was already closed on line {last_closed}"
+;
+
+fn after_named_error Compiler *compiler_t, AstToken token, string named_id, int closed => string
+    let msg = $"{compiler_t->source_file}:{compiler_t->current_line + 1}: `{token.name}` comes after the end of `named => {named_id}`"
+    return msg + $", which was closed on line {closed}. If it belongs in it there is a ; too many before it"
 ;
