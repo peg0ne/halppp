@@ -150,7 +150,12 @@ fn class_internal_declarations Compiler *compiler_t, bool is_struct, Class *clas
                     let ast = ast_create(content)
                     let extend_compiler = Compiler(compiler_t->program, ast, 0)
                     extend_compiler.source_file = paths.folder_path + extender + HA_SUFFIX
-                    class_internal_declarations(&extend_compiler, is_struct, class_def, paths)
+                    // The class is closed in its own file, a ; here would drop the rest of this one
+                    let end = class_internal_declarations(&extend_compiler, is_struct, class_def, paths)
+                    if end == Token::SemiColon
+                        let msg = extra_semicolon_error(&extend_compiler, EMPTY, 0)
+                        error(msg, extend_compiler.recap())
+                    ;
                     continue
                 ;
                 c_err(ClassError::ExtendNotValid, extender, true, compiler_t->recap())
