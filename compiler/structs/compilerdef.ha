@@ -4,7 +4,6 @@ struct Compiler
     vector<string> arguments = {}
     // inc/use/get entries seen in this file, to only hint about duplicates within one file
     vector<string> file_imports = {}
-    List<string> current_text = List<string>({"\033[0m>>"})
     int current_line = 0
     // The .ha file being compiled, for #line directives (empty: don't emit any)
     string source_file = EMPTY
@@ -13,45 +12,52 @@ struct Compiler
         this->ast = ast
         this->current_line -= extra_lines
     ;
+    // The lines around the current one, blue up to the error and red after it
     fn recap => string
-        let current = current_line - 2
-        while current_text.len() < 7
-            select n from next(true) do continue
-            break
+        let error_index = ast.index()
+        let first = current_line - 2
+        let last = current_line + 4
+        // Back up to the start of the first line
+        let index = error_index
+        let line = current_line + 1
+        while index > 0
+            let before = ast.at(index - 1).value_or(AstToken())
+            if before.token == Token::NewLine && line <= first do break
+            line -= lines_in(before)
+            index--
         ;
-        let s = "\n"
-        foreach line in current_text
-            let nr = to_string(current)
-            s += $"{nr} {line}\n"
-            current++
+        let result = "\n"
+        let row = ""
+        while line <= last
+            let token = ast.at(index).value_or(AstToken("EOF"))
+            let color = index < error_index ? "\033[034m" : "\033[031m"
+            index++
+            row += color
+            // One token can span lines
+            foreach c in token.name
+                // Rows don't show indentation
+                if c == '\r' || (row == color && c == ' ') do continue
+                if c != '\n' doco row += c
+                if token.token == Token::Raw do continue
+                result += recap_row(line, first, last, row)
+                row = color
+                line++
+            ;
+            if token.token == Token::NewLine do row = ""
+            else do row += "\033[0m "
+            // The file ends with several, a single one is EOF from C
+            if token.token == Token::Eof && ast.at(index).value_or(token).token == Token::Eof do break
         ;
-        return s
+        return result + recap_row(line, first, last, row)
+    ;
+    // Lines below 1 are what the compiler adds to the main file
+    fn recap_row int line, int first, int last, string row => string
+        if line < 1 || line < first || line > last doremi ""
+        return $"{line} \033[0m>> {row}\033[0m\n"
     ;
     fn size => int doremi ast.size()
-    fn next => Option<AstToken> doremi next(false)
-    fn next bool is_err => Option<AstToken>
-        //println(ast.peek().value_or(AstToken()).to_string())
-        let len = current_text.len()
-        if len == 0 do current_text.add("\033[0m>> ")
-        select peeked from ast.peek()
-            current_line += lines_in(peeked)
-            if peeked.token == Token::NewLine
-                if !is_err && len > 3 do current_text.remove(0)
-                current_text.add("\033[0m>> ")
-            ;
-            else
-                select last from current_text.last()
-                    if !is_err
-                        last += $"\033[034m{peeked.name}\033[0m "
-                    ;
-                    else
-                        last += $"\033[031m{peeked.name}\033[0m "
-                    ;
-                    let vec = current_text.as_vec_ptr()
-                    vec->at(len - 1) = last
-                ;
-            ;
-        ;
+    fn next => Option<AstToken>
+        select peeked from ast.peek() do current_line += lines_in(peeked)
         return ast.next()
     ;
     fn peek => Option<AstToken> doremi ast.peek()
