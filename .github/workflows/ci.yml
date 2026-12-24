@@ -20,3 +20,16 @@ jobs:
       - name: Build hamble
         working-directory: hamble
         run: ../compiler/main main.ha -r
+      - name: Install ncurses for hide
+        run: sudo apt-get update && sudo apt-get install -y libncurses-dev
+      # The biggest halppp program there is, so the best check on real code
+      - name: Build hide
+        working-directory: hide/src
+        run: ../../compiler/main main.ha
+      - name: Run the hide tests
+        working-directory: hide/tests
+        run: |
+          ../../compiler/main completion_test.ha
+          ./completion_test
+          ../../compiler/main gitignore_test.ha
+          ./gitignore_test
